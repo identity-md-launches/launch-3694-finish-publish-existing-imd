@@ -1,5 +1,37 @@
 # Frontend validation (worker report)
 
+Revision 4. It answers the third review (four findings, below). Every check in this section ran on this worker against the final source and the rebuilt export in `dist/`.
+
+## Revision 4: review findings
+
+Each finding was reproduced first with `web/tests/frogs.test.ts` (new; vitest + jsdom, the unchanged `FrogTroupe` with the courtyard's two gift spots, a canvas stub for the newspaper texture), which failed all four of its tests on the previous source and passes on the final source.
+
+| Finding | Reproduced (before) | Fix | After |
+|---|---|---|---|
+| c9e9… readers lose papers at far LOD | Both readers: 2 page meshes at 13 m (LOD0), 0 at 15 m (LOD1) | `web/src/scene/frogs.ts` `add()`: the far rig gets its own `newspaper()` on `far.body` at the near prop's position/rotation; `update()` already copies the page-turn rotation to `far.prop` | Both readers: 2 pages at 13 m (LOD0) and 2 at 15 m (LOD1); far prop rotation equals near prop rotation |
+| b96c… gift sinks while lifted | Phase-0 arranger, gift base min y −0.0526 m (sampled every 2 ms over 32 s) | Gift placement moved after grounding (`placeGift`): one lift weight (0 resting → 1 held, from the deepest bend to upright, reversed at set-down), hand anchor from `HOLD` through body and the final grounded LOD transform, base clamped to the paving; ribbons now stand on the box base. Each walking segment ends on a footfall so the body does not snap when walking stops | Base y 0.0120 at 0.950 s and 0.958 s; minimum over 32 s 0.0120 (paving 0.010, `GROUND` 0.012); largest gift centre move per 2 ms step < 1 cm |
+| 6d4d… walking soles hover and slide | Walk: lowest sole up to 0.0185 m above the paving; lantern 0.0177 m. Grounding used transformed bounding-box corners and the swing lift was out of phase | `feetLow` uses posed vertices. New `stepCycle`/`placeFoot`: stance foot moves back exactly as far as the body moves forward with a pitch-compensated sole height, swing eases in world space (zero ground speed at lift-off and touchdown). Lantern carriers turn round over 4% of the path period (about 1 s, stepping) instead of a one-frame 180° flip | Phase-0 walker at 0.06/0.08/0.10 s: support (left) sole y 0.0120, its centre moves 0.5 mm while the root moves 2.59 cm. Lantern carriers 0–25 s every 50 ms: highest lowest-sole 0.0120. Same-foot stance slide per 10 ms sample < 4 mm for both activities (turns excluded: a pivot, not a stance) |
+| 22f0… Buy prerequisites below the first phone screen | Note started at y 833.9 px, below the 844 px viewport | `web/src/App.tsx` HangForm: note moved directly above Buy (`.note.flush`, margin 0), Buy `aria-describedby="buy-note"`, Wish byte count on the label line (`.label-line`); new `RELEASE_CLOSED_BUY_NOTE` in `web/src/release.ts`: "The owner must approve terms and call launch(). A site update must enable entries." Wish tab and Rules keep the full explanation | Live 390×844 run: note 752.4–791.4 px, Buy 799.4–843.4 px, panel scrollTop 0 |
+
+Commands and results (final source, rebuilt export):
+- `cd web && npm run build` (tsc -b, vite build, manifest, copy to `dist/`): passed. `npm run typecheck`: passed.
+- `npx vitest run`: 7 files, 72/72 passed (68 existing + 4 in `frogs.test.ts`).
+- `node tests/e2e/run.mjs <out> flows` (live public Sepolia reads, mocked EIP-6963 wallet that rejects every send): 27/27 passed, including the new check "buy prerequisites fully visible beside Buy at 390x844".
+- `node tests/e2e/scene-fixes.mjs` (labelled synthetic fixtures 0/100/10000, no chain reads, writes off): all checks passed on desktop and mobile: no console/request errors, grounded frogs, per-frog LOD, reset view, tap/click selection, overlap choice, no select-through panel, live reduced-motion toggle. Measured on headless Chromium with SwiftShader (ANGLE Vulkan SwiftShader Device, software GPU): desktop 12.5/13.0/11.9 fps and mobile 21.6/21.1/13.4 fps for 0/100/10000 ornaments (final export; vertex-precise `frogFeet()` reports every frog's lowest sole at 0.0120 m and reduced-motion feet at 0.012). These are software-rendering numbers, not device numbers; physical-device tests remain pending.
+- `node tests/e2e/review-fixture.mjs` (fully mocked launched Sepolia RPC and wallet; nothing mined or signed): ALL PASS (claims/refunds, reloads, network/account changes, export hash pinning, wallet sheet).
+- `taste.mjs --out test/scratch/taste`: 16/16 passed at 320, 390 and 1440. The 390 screenshot shows the tree, tabs, Hang form, the whole note and Buy on the first screen.
+- Browsers: Chromium headless shell from Playwright 1.65 (project) and Playwright 1.64 (global install) on this worker.
+
+Better Interface notes for this revision:
+- **Accessibility:** the blocking reason is now adjacent to the disabled control and referenced by `aria-describedby`; it stays a `role=status` region.
+- **Writing:** the Buy note is two short sentences that name who must act; the longer explanation stays in the Wish tab and Rules.
+- **Layout:** Wish label and count share one line, saving a row on phones.
+- No colour or type-scale changes (still 3 sizes measured at 390).
+
+Limitations: the frog measurements are computed from scene geometry in jsdom and checked in headless Chromium, not watched on a real phone. Hosting/publication of this export is done by the IMD plane after submission; this worker did not publish or check a live HTTPS URL in this revision.
+
+## Revision 3 (previous round)
+
 Revision 3. It answers the second review (three findings, below); the revision-2 results that follow were re-run where stated. Every check below ran on this worker against the final source and the rebuilt export in `dist/`, unless the text says otherwise.
 
 ## Revision 3: review findings

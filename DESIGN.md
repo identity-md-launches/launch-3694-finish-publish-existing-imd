@@ -32,7 +32,7 @@ Spacing is a 4px grid: 4px gaps in tab and view rows, 8px inside forms, 12px bet
 - **Wallet sheet**: a native modal `<dialog>` (backdrop `rgba(0,0,0,.6)`, 48px rows, close with Escape, the backdrop or ×; Tab stays inside and focus returns to Connect). It is centred on desktop and a full-width bottom sheet under 760px. Rows list EIP-6963 wallets by name, then Coinbase Smart Wallet. A generic "Browser wallet" row appears only when no named row covers it. On phones with no provider, "Open in …" wallet-browser links appear.
 - **Camera view bar** (`.views`): Front, Side, Rear, Close and Reset view. Buttons are at least 44px tall (`min-height: 44px`). The active view is gold with `aria-pressed`.
 - **Panel** (`.panel`): status line (ornament count + "Sales closed" pill), then the tabs: Hang, Find, Wish, Account, Rules, Owner or Judge (role holders only) and Export. The tabs are pill buttons at least 44px tall with a gold inset underline on the active tab. The row wraps (`flex-wrap: wrap`) and does not scroll, so every label stays whole. With six or seven tabs it takes two rows at 390 and in the 380px desktop panel.
-- **Hang form** (`.grid-hang`): Type spans the row so "Name, price ETH" is never clipped. Color and Slot share the next row, followed by Wish and the full-width gold **Buy** button. The note under Buy (`#buy-note`, `role=status`) gives the blocking reason. While sales are closed it reads: "Sales and wish entries are closed. They open only after the owner approves the published terms and calls launch(), and a reviewed site release enables entries; see Rules." The Wish tab shows the same note. The full V1 terms and prerequisites are in Rules.
+- **Hang form** (`.grid-hang`): Type spans the row so "Name, price ETH" is never clipped. Color and Slot share the next row, followed by Wish (its byte count sits on the label line, `.label-line`: a wrapping flex row with a 6px gap), then the note, then the full-width gold **Buy** button. The note (`#buy-note`, `.note.flush`, margin 0, `role=status`, also Buy's `aria-describedby`) sits directly above Buy and gives the blocking reason. While sales are closed it reads: "The owner must approve terms and call launch(). A site update must enable entries." The Wish tab keeps the longer note ("Sales and wish entries are closed. They open only after the owner approves the published terms and calls launch(), and a reviewed site release enables entries; see Rules."). The full V1 terms and prerequisites are in Rules.
 - **Ambiguous tap** (`.choices`): one 44px button per candidate ornament.
 - **Cards** (`.card`): the selected ornament and the transaction status (pending, replaced, cancelled, reverted, done), marked by an inset 3px bar.
 - **Buttons** (`.btn`): 44px minimum height. States: rest, hover, active, disabled (60% opacity, `not-allowed`) and focus-visible (2px `--text` ring, 2px offset). Variants: primary (gold) and ghost.
@@ -42,6 +42,8 @@ Spacing is a 4px grid: 4px gaps in tab and view rows, 8px inside forms, 12px bet
 
 The WebGL canvas fills the screen. The fir stands in a midnight courtyard with emerald and gold lighting, lanterns, paths, gifts and frogs. When a slot is focused, the camera's view offset centres it in the area that the header and panel leave uncovered: above the bottom sheet on phones, left of the panel on desktop. The overview stays centred.
 
+Frogs (`web/src/scene/frogs.ts`, decoration only, never picked): each has a near rig and a light far rig chosen per frog at 14 m (`FROG_FAR`). Both reader rigs hold the open IMD newspaper at the same body-relative spot and share its page turn. Walkers and lantern carriers plant the support foot: in stance it moves back relative to the body exactly as far as the body advances, swing feet leave and land with zero ground speed, and the frog is grounded on the lowest sole vertex. Lantern carriers turn round over about 1 s at each path end instead of flipping. Gift arrangers lift the gift in one continuous move from the paving to the hands, derived from the frog's final grounded transform, with the gift base clamped to the paving.
+
 ## Responsive behaviour
 
 - **Over 760px:** the panel is a 380px column on the right (`top: 64px`, `bottom: 16px`), and the view bar sits at the bottom left.
@@ -50,7 +52,7 @@ The WebGL canvas fills the screen. The fir stands in a midnight courtyard with e
   - The view bar moves to the top right under the header.
   - The fixture and scene messages and the toast sit at `top: 112px`, clear of the view bar.
   - The favicon in the header is hidden.
-- **390×844:** the tree, the status line, all six tabs (two rows), the Hang form and the Buy button share the first screen. Buy is fully visible, and the first line of its note shows.
+- **390×844:** the tree, the status line, all six tabs (two rows), the Hang form, the whole Buy note and the Buy button share the first screen with the panel at scrollTop 0 (measured: note 752.4–791.4px, Buy 799.4–843.4px).
 - **320 wide:** the tabs wrap to two rows and nothing scrolls horizontally. Measured in headless Chromium; see `docs/frontend-validation.md`.
 
 ## Motion

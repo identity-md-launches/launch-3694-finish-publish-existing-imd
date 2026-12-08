@@ -6,7 +6,7 @@ import { BlockChangedError, makePublicClient, readAccount, readTree, readWishes,
 import { colorToHex, explainError, formatDuration, formatEth, formatUtc, hexToColor, sha256Hex, short, utf8Bytes, validAddress, ZERO, ZERO32 } from "./lib";
 import { TreeScene, type ViewName } from "./scene/TreeScene";
 import { fixtureOrnaments, loadSlots, parseSlot, type LoadedSlots } from "./scene/slots";
-import { canDispatch, RELEASE_CLOSED, RELEASE_CLOSED_NOTE, refundAmounts } from "./release";
+import { canDispatch, RELEASE_CLOSED, RELEASE_CLOSED_BUY_NOTE, RELEASE_CLOSED_NOTE, refundAmounts } from "./release";
 import { ConnectSheet } from "./wallet/ConnectSheet";
 
 type Tab = "hang" | "find" | "wish" | "account" | "rules" | "setup" | "export";
@@ -409,14 +409,15 @@ function HangForm(p: {
           }} />
         </label>
       </div>
-      <label>Wish <span className="hint">optional, {bytes}/280 bytes</span>
+      <label><span className="label-line">Wish <span className="hint">optional, {bytes}/280 bytes</span></span>
         <textarea rows={2} value={wish} onChange={(e) => setWish(e.target.value)} placeholder="May everyone get home safe this winter" aria-invalid={bytes > 280} />
       </label>
-      <button className="btn btn-primary wide" disabled={releaseClosed || !!reason || p.busy || checking} onClick={buy}>
+      {/* the reason sits directly above Buy, so a phone shows both together on the first screen */}
+      {checkErr ? <p id="buy-note" className="note flush err" role="alert">{checkErr}</p>
+        : <p id="buy-note" className="note flush" role="status">{checking ? "Checking slot availability…" : releaseClosed ? RELEASE_CLOSED_BUY_NOTE : raceMsg || reason || "Gas is extra. Your address, ornament and wish are public and permanent."}</p>}
+      <button className="btn btn-primary wide" disabled={releaseClosed || !!reason || p.busy || checking} onClick={buy} aria-describedby="buy-note">
         Buy for {price == null ? `${KINDS[kind - 1].eth} ETH` : formatEth(price)}
       </button>
-      {checkErr ? <p id="buy-note" className="note err" role="alert">{checkErr}</p>
-        : <p id="buy-note" className="note" role="status">{checking ? "Checking slot availability…" : releaseClosed ? RELEASE_CLOSED_NOTE : raceMsg || reason || "Gas is extra. Your address, ornament and wish are public and permanent."}</p>}
       <button className="btn btn-ghost" aria-pressed={picking} onClick={() => setPicking(!picking)} disabled={!p.slots}>{picking ? "Done picking" : "Pick a free slot on the tree"}</button>
       {slot != null && <p className="hint" role="status">Slot {slot} is {taken ? "occupied" : p.tree ? "available in this view" : "selected"}.</p>}
       <label>Referrer <span className="hint">optional; must already own an ornament</span>

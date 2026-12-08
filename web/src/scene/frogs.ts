@@ -105,12 +105,15 @@ function lantern(): [THREE.Group, THREE.Mesh] {
 function smallGift() {
   const g = new THREE.Group();
   const box = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.2), GIFT); box.position.y = 0.08; g.add(box);
-  const r1 = new THREE.Mesh(new THREE.BoxGeometry(0.205, 0.165, 0.035), RIBBON); r1.position.y = 0.08; g.add(r1);
-  const r2 = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.165, 0.205), RIBBON); r2.position.y = 0.08; g.add(r2);
+  // ribbons stand on the same base as the box, so the gift's lowest point is its origin
+  const r1 = new THREE.Mesh(new THREE.BoxGeometry(0.205, 0.165, 0.035), RIBBON); r1.position.y = 0.0825; g.add(r1);
+  const r2 = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.165, 0.205), RIBBON); r2.position.y = 0.0825; g.add(r2);
   return g;
 }
 
-interface Frog { rig: Rig; far: Rig; lod: THREE.LOD; activity: Activity; phase: number; speed: number; update: (t: number) => void }
+/** Where an arranged gift rests and how far it has been lifted toward the hands (0 resting, 1 held). */
+interface GiftState { rest: THREE.Vector3; lift: number; yaw: number }
+interface Frog { rig: Rig; far: Rig; lod: THREE.LOD; activity: Activity; phase: number; speed: number; update: (t: number) => void; gift?: GiftState }
 
 /** Distance the body advances per full walk cycle (two steps), matched to the leg swing so feet do not slide. */
 export const STRIDE = 0.21;
@@ -131,12 +134,49 @@ function copyPose(from: Rig, to: Rig) {
 const tri = (x: number) => 1 - Math.abs(((x % 2) + 2) % 2 - 1); // 0..1..0 over a period of 2
 const smooth = (x: number) => x * x * (3 - 2 * x);
 
-/** `travelled` is the distance walked in metres: the legs cycle once per STRIDE, so feet never slide. */
+// Foot ellipsoid relative to its hip pivot (see makeFrog): centre (y, z) and radii (vertical, fore-aft).
+const FOOT_Y = -0.098, FOOT_Z = 0.05, FOOT_RY = 0.06 * 0.38, FOOT_RZ = 0.06 * 1.6, HIP_Y = 0.12;
+/**
+ * Pose one leg so the foot centre sits `z` m ahead of the root at a sole height that does not depend on
+ * the leg's pitch: the hip pivot slides and rises to cancel what the pitch does to the foot, so a foot in
+ * stance stays exactly where it was put down.
+ */
+function placeFoot(leg: THREE.Group, z: number, pitch: number, lift: number) {
+  const c = Math.cos(pitch), s = Math.sin(pitch);
+  const fy = FOOT_Y * c - FOOT_Z * s, fz = FOOT_Y * s + FOOT_Z * c; // foot centre after the pitch
+  const half = Math.hypot(FOOT_RY * c, FOOT_RZ * s); // half height of the pitched sole
+  leg.rotation.set(pitch, 0, 0);
+  leg.position.y = HIP_Y + (FOOT_Y - FOOT_RY) - (fy - half) + lift;
+  leg.position.z = z - fz;
+}
+
+/**
+ * `travelled` is the distance walked in metres. Each foot spends half the cycle in stance, moving back
+ * relative to the body exactly as far as the body moves forward (so it stays planted on the paving), and
+ * half in swing, lifted clear and carried forward. One cycle covers STRIDE * amp.
+ */
 function walkCycle(rig: Rig, travelled: number, amp = 1) {
-  const ph = (travelled / STRIDE) * Math.PI * 2, s = Math.sin(ph);
-  rig.legL.rotation.x = s * 0.55 * amp; rig.legR.rotation.x = -s * 0.55 * amp;
-  rig.legL.position.y = 0.12 + Math.max(0, s) * 0.03 * amp; rig.legR.position.y = 0.12 + Math.max(0, -s) * 0.03 * amp;
-  rig.body.position.y = Math.abs(Math.cos(ph)) * 0.022 * amp;
+  const stride = STRIDE * amp;
+  stepCycle(rig, travelled / stride, stride / 2, amp);
+}
+
+/** The walk pose at `cyc` cycles with steps `step` m long. Whole and half cycles are footfalls: both feet down. */
+function stepCycle(rig: Rig, cyc: number, step: number, amp: number) {
+  const ph = cyc * Math.PI * 2, s = Math.sin(ph);
+  for (const [leg, off] of [[rig.legL, 0], [rig.legR, 0.5]] as const) {
+    const u = (((cyc + off) % 1) + 1) % 1;
+    let z: number, lift = 0;
+    if (u < 0.5) z = FOOT_Z + step / 2 - step * (u / 0.5); // stance: planted, the body passes over it
+    else {
+      // swing: in world space the foot eases from where it lifted to its next footprint (two steps ahead),
+      // so it leaves and lands with zero ground speed; minus the body's own advance, in body space
+      const v = (u - 0.5) / 0.5;
+      z = FOOT_Z - step / 2 + 2 * step * smooth(v) - step * v; lift = Math.sin(v * Math.PI) * 0.03 * amp;
+    }
+    placeFoot(leg, z, -(z - FOOT_Z) * 2.2 - lift * 3, lift);
+  }
+  rig.legL.position.x = -0.09; rig.legR.position.x = 0.09;
+  rig.body.position.y = Math.abs(s) * 0.022 * amp; // highest over mid-stance, level with standing at each footfall
   rig.body.rotation.z = s * 0.06 * amp;
   rig.armL.rotation.x = s * 0.45 * amp; rig.armR.rotation.x = -s * 0.45 * amp;
 }
@@ -148,20 +188,28 @@ function stand(rig: Rig) {
   rig.body.position.set(0, 0, 0); rig.body.rotation.set(0, 0, 0);
 }
 
-const box = new THREE.Box3(), tmp = new THREE.Box3();
-/** Lowest point of both feet relative to the root, from the posed leg geometry. */
+const v3 = new THREE.Vector3(), m4 = new THREE.Matrix4();
+/**
+ * Lowest point of both legs relative to the root, from the posed vertices themselves (not the corners of
+ * transformed bounding boxes, which sit below the real soles once a leg pitches).
+ */
 function feetLow(rig: Rig) {
   rig.root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(rig.root.matrixWorld).invert();
-  box.makeEmpty();
+  let low = Infinity;
   for (const leg of [rig.legL, rig.legR]) leg.traverse((o) => {
     const m = o as THREE.Mesh; if (!m.isMesh) return;
-    m.geometry.computeBoundingBox();
-    tmp.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld).applyMatrix4(inv);
-    box.union(tmp);
+    m4.multiplyMatrices(inv, m.matrixWorld);
+    const pos = m.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) low = Math.min(low, v3.fromBufferAttribute(pos, i).applyMatrix4(m4).y);
   });
-  return box.min.y;
+  return low;
 }
+
+/** Body-space point between the hands where a carried gift's centre sits. */
+const HOLD = new THREE.Vector3(0, 0.12, 0.27);
+/** Height of the gift's centre above its base (box and ribbons stand on y = 0 of the gift group). */
+const GIFT_HALF = 0.0825;
 
 export class FrogTroupe {
   readonly group = new THREE.Group();
@@ -204,8 +252,13 @@ export class FrogTroupe {
       }
       copyPose(rig, far);
       far.root.position.copy(rig.root.position);
+      if (f.gift) this.placeGift(f, f.gift);
     };
-    if (activity === "read") { rig.prop = newspaper(); rig.body.add(rig.prop); rig.prop.position.set(0, 0.25, 0.2); rig.prop.rotation.x = -0.35; }
+    if (activity === "read") {
+      // both rigs hold the paper at the same body-relative spot; update() copies the page turn to the far one
+      rig.prop = newspaper(); rig.body.add(rig.prop); rig.prop.position.set(0, 0.25, 0.2); rig.prop.rotation.x = -0.35;
+      far.prop = newspaper(); far.body.add(far.prop); far.prop.position.copy(rig.prop.position); far.prop.rotation.copy(rig.prop.rotation);
+    }
     if (activity === "lantern") {
       const [g, glass] = lantern(); rig.prop = g; rig.glow = glass; g.position.y = -0.17; g.scale.setScalar(0.85); rig.armR.add(g);
       const [fg] = lantern(); fg.position.y = -0.17; fg.scale.setScalar(0.85); far.armR.add(fg); far.prop = fg;
@@ -236,7 +289,7 @@ export class FrogTroupe {
     return this.frogs.map((f) => {
       f.lod.updateMatrixWorld(true);
       const box = new THREE.Box3();
-      for (const leg of [f.rig.legL, f.rig.legR]) box.expandByObject(leg);
+      for (const leg of [f.rig.legL, f.rig.legR]) box.expandByObject(leg, true); // vertex-precise soles
       return { activity: f.activity, minY: box.min.y, rootY: f.rig.root.position.y };
     });
   }
@@ -268,13 +321,17 @@ export class FrogTroupe {
     const from = 9.6, to = 19, period = 2 * (to - from) / 0.8;
     const u = tri((t / period) * 2);
     const d = from + (to - from) * smooth(u);
-    const goingOut = Math.sin((t / period) * Math.PI * 2) > 0;
+    // Turning round at each end of the path: a half turn spread over TURN_W of the period, while the frog
+    // is all but stopped, instead of flipping 180 degrees in one frame. `turns` counts completed half turns.
+    const TURN_W = 0.04, q = t / period + 0.25, fq = q - Math.floor(q);
+    const ramp = (c: number) => smooth(THREE.MathUtils.clamp((fq - c) / TURN_W + 0.5, 0, 1));
+    const turns = 2 * Math.floor(q) + ramp(0.25) + ramp(0.75);
     const off = PATH_W * 0.22;
     const r = f.rig.root;
     r.position.set(Math.sin(pathAngle) * d + Math.cos(pathAngle) * off, 0.014, Math.cos(pathAngle) * d - Math.sin(pathAngle) * off);
-    r.rotation.y = pathAngle + (goingOut ? 0 : Math.PI);
-    // distance walked so far along the out-and-back path: drives the legs so the feet do not slide
-    const lap = Math.floor((t / period) * 2) * (to - from), travelled = lap + Math.abs(d - (Math.floor((t / period) * 2) % 2 ? to : from));
+    r.rotation.y = pathAngle + Math.PI * (turns + 1);
+    // distance walked so far along the out-and-back path, plus small steps while turning: drives the legs
+    const lap = Math.floor((t / period) * 2) * (to - from), travelled = lap + Math.abs(d - (Math.floor((t / period) * 2) % 2 ? to : from)) + turns * Math.PI * 0.11;
     if (this.still) stand(f.rig); else walkCycle(f.rig, travelled, 0.9);
     // arm raised forward; the lantern hangs from the hand with its base clear of the paving
     const swing = this.still ? 0 : Math.sin((travelled / STRIDE) * Math.PI * 2) * 0.1;
@@ -310,39 +367,57 @@ export class FrogTroupe {
     const [P, Q] = forward ? [A, B] : [B, A];
     const d = Q.clone().sub(P).normalize(), reachD = 0.28;
     // 0-.15 bend at P, .15-.5 carry to Q, .5-.65 bend at Q, .65-1 walk round the gift to face back
-    let pos: THREE.Vector3, face = d.clone(), bend = 0, carrying = false, walking = false;
+    let pos: THREE.Vector3, face = d.clone(), bend = 0, carrying = false;
     if (k < 0.15) { pos = P.clone().addScaledVector(d, -reachD); bend = Math.sin((k / 0.15) * Math.PI); carrying = k > 0.075; }
-    else if (k < 0.5) { pos = P.clone().lerp(Q, smooth((k - 0.15) / 0.35)).addScaledVector(d, -reachD); carrying = true; walking = true; }
+    else if (k < 0.5) { pos = P.clone().lerp(Q, smooth((k - 0.15) / 0.35)).addScaledVector(d, -reachD); carrying = true; }
     else if (k < 0.65) { pos = Q.clone().addScaledVector(d, -reachD); bend = Math.sin(((k - 0.5) / 0.15) * Math.PI); carrying = k < 0.575; }
     else {
       const th = smooth((k - 0.65) / 0.35) * Math.PI;
       const v = d.clone().multiplyScalar(-1).applyAxisAngle(new THREE.Vector3(0, 1, 0), th);
-      pos = Q.clone().addScaledVector(v, reachD); face = v.clone().multiplyScalar(-1); walking = true;
+      pos = Q.clone().addScaledVector(v, reachD); face = v.clone().multiplyScalar(-1);
     }
     const r = f.rig.root;
     r.position.set(pos.x, 0.012, pos.z);
     r.rotation.y = Math.atan2(face.x, face.z);
-    // distance walked this loop: the carry leg, then the half circle round the gift
-    const leg = P.distanceTo(Q), travelled = k < 0.15 ? 0 : k < 0.5 ? leg * smooth((k - 0.15) / 0.35) : k < 0.65 ? leg : leg + Math.PI * reachD * smooth((k - 0.65) / 0.35);
-    if (walking && !this.still) walkCycle(f.rig, travelled, 0.7);
-    else stand(f.rig);
+    // Steps this loop: a whole number of steps for the carry and for the half circle round the gift, an even
+    // total, so each walk ends on a footfall (body level, both feet down) and the next loop starts in step.
+    // While bending the frog keeps that footfall stance; at P it eases from the walk-round step length to
+    // the carry step length.
+    const leg = P.distanceTo(Q), arc = Math.PI * reachD, half = (STRIDE * 0.7) / 2;
+    const nA = Math.max(1, Math.round(leg / half));
+    let nB = Math.max(1, Math.round(arc / half)); if ((nA + nB) % 2) nB += arc / half > nB || nB === 1 ? 1 : -1;
+    const stepA = leg / nA, stepB = arc / nB;
+    const [steps, stepLen] = k < 0.15 ? [0, stepB + (stepA - stepB) * smooth(k / 0.15)]
+      : k < 0.5 ? [nA * smooth((k - 0.15) / 0.35), stepA]
+      : k < 0.65 ? [nA, stepA] : [nA + nB * smooth((k - 0.65) / 0.35), k < 0.66 ? stepA + (stepB - stepA) * smooth((k - 0.65) / 0.01) : stepB];
+    if (this.still) stand(f.rig);
+    else stepCycle(f.rig, steps / 2, stepLen, 0.7);
     f.rig.body.rotation.x = bend * 0.6;
     if (this.still) bend = 0;
     f.rig.body.rotation.x = bend * 0.6;
     const reach = carrying ? -1.1 : -0.2 - bend * 0.9;
     f.rig.armL.rotation.set(reach, 0, -0.3); f.rig.armR.rotation.set(reach, 0, 0.3);
+    // Lift: 0 while the gift rests, rising smoothly to 1 (in the hands) from the deepest bend to upright at
+    // P, and falling back the same way at Q. The gift itself is placed after the frog is grounded.
+    const lift = this.still ? 0 : k < 0.075 ? 0 : k < 0.15 ? smooth((k - 0.075) / 0.075) : k < 0.5 ? 1 : k < 0.575 ? smooth(1 - (k - 0.5) / 0.075) : 0;
+    const rest = k < 0.15 ? P : Q;
+    f.gift = { rest: new THREE.Vector3(rest.x, GROUND, rest.z), lift, yaw: Math.atan2(d.x, d.z) };
+  }
+
+  /**
+   * One continuous world-space move between the resting spot and the hands, using the frog's final
+   * grounded transform for the hand anchor; the gift's base never goes below the paving.
+   */
+  private placeGift(f: Frog, g: GiftState) {
     const gift = f.rig.prop!;
-    if (carrying && bend < 0.6) {
-      // held between both hands, in front of the belly
-      // from this frame's local transforms (not last frame's world matrices), so the gift never lags
-      r.updateMatrix(); f.rig.body.updateMatrix();
-      const hold = new THREE.Vector3(0, 0.12, 0.27).applyMatrix4(f.rig.body.matrix).applyMatrix4(r.matrix);
-      gift.position.set(hold.x, hold.y - 0.08, hold.z);
-      gift.rotation.y = r.rotation.y;
-    } else {
-      // resting on the ground: at P until picked up, at Q once set down
-      const at = k < 0.15 ? P : Q;
-      gift.position.set(at.x, 0.012, at.z);
+    gift.position.copy(g.rest);
+    if (g.lift > 0) {
+      f.lod.updateMatrix(); f.rig.body.updateMatrix();
+      const hand = HOLD.clone().applyMatrix4(f.rig.body.matrix).applyMatrix4(f.lod.matrix);
+      hand.y -= GIFT_HALF;
+      gift.position.lerp(hand, g.lift);
     }
+    gift.position.y = Math.max(gift.position.y, GROUND);
+    gift.rotation.set(0, g.yaw, 0);
   }
 }

@@ -76,7 +76,13 @@ try {
     check("live read: sale state shown", true, await page.locator(".pill").innerText());
     check("live read: confirmed block shown", await page.getByText(/Confirmed state at block \d+/).isVisible());
     const buy = page.getByRole("button", { name: /^Buy for/ });
-    check("buy disabled; sale-state reason shown before the wallet reason", await buy.isDisabled() && await page.getByText("Sales and wish entries are closed. They open only after the owner approves the published terms and calls launch()").isVisible());
+    check("buy disabled; sale-state reason shown before the wallet reason", await buy.isDisabled() && await page.getByText("The owner must approve terms and call launch(). A site update must enable entries.").isVisible());
+    {
+      // the blocking reason is on the first phone screen together with the disabled Buy, directly above it
+      const nb = await page.locator("#buy-note").boundingBox(), bb = await buy.boundingBox();
+      const top = await page.locator(".panel").evaluate((el) => el.scrollTop);
+      check("buy prerequisites fully visible beside Buy at 390x844 (panel scrollTop 0)", top === 0 && nb.y + nb.height <= 844 && bb.y + bb.height <= 844 && nb.y + nb.height <= bb.y, `note ${nb.y.toFixed(1)}-${(nb.y + nb.height).toFixed(1)}, buy ${bb.y.toFixed(1)}-${(bb.y + bb.height).toFixed(1)}`);
+    }
     check("main action within first screen at 390x844", (await buy.boundingBox()).y + 44 <= 844, JSON.stringify(await buy.boundingBox()));
     check("no horizontal scroll at 390", (await overflow(page)) <= 0);
     await page.waitForFunction(() => !document.querySelector(".scene-msg"), null, { timeout: 60000 });
