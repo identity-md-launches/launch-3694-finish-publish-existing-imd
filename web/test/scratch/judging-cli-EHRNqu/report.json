@@ -1,0 +1,39 @@
+{
+  "format": "imd-judging-validation-v2",
+  "unsigned": true,
+  "snapshotDigest": "0x1ab0bf005eec2ae7e46f9fbe826ee2766b821b5c5f61a9347b89875dbb1588eb",
+  "source": {
+    "chainId": 11155111,
+    "contract": "0x000000000000000000000000000000000000f202",
+    "abiSha256": "0x7675b075c919410f422b8caa86b94811636baccd790c0c6928a0dff3fd35d75e",
+    "contractVersion": 2,
+    "runtimeCodeKeccak256": "0xd6feb48e946d56186b97e1febe5fa1a4f1eb57d003738fae4e60b9b568ad137a"
+  },
+  "snapshotBlock": {
+    "number": "100",
+    "hash": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "timestampUtc": "120",
+    "confirmations": 2
+  },
+  "checkedAtBlock": {
+    "number": "101",
+    "hash": "0xb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "timestampUtc": "121"
+  },
+  "settlementReady": true,
+  "problems": [],
+  "settleArgs": {
+    "wishIds": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9"
+    ]
+  }
+}

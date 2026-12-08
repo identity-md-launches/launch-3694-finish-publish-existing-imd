@@ -1,0 +1,78 @@
+{
+  "format": "imd-judging-view-v2",
+  "snapshotDigest": "0x1ab0bf005eec2ae7e46f9fbe826ee2766b821b5c5f61a9347b89875dbb1588eb",
+  "entries": [
+    {
+      "wishId": "0",
+      "author": "0x000000000000000000000000000000000000000a",
+      "wishBytes": "0x576973682030",
+      "wishText": "Wish 0"
+    },
+    {
+      "wishId": "1",
+      "author": "0x000000000000000000000000000000000000000b",
+      "wishBytes": "0x576973682031",
+      "wishText": "Wish 1"
+    },
+    {
+      "wishId": "2",
+      "author": "0x000000000000000000000000000000000000000c",
+      "wishBytes": "0x576973682032",
+      "wishText": "Wish 2"
+    },
+    {
+      "wishId": "3",
+      "author": "0x000000000000000000000000000000000000000d",
+      "wishBytes": "0x576973682033",
+      "wishText": "Wish 3"
+    },
+    {
+      "wishId": "4",
+      "author": "0x000000000000000000000000000000000000000e",
+      "wishBytes": "0xe69a96e3818be38184e5858920f09f90b8f09f8e84",
+      "wishText": "暖かい光 🐸🎄"
+    },
+    {
+      "wishId": "5",
+      "author": "0x000000000000000000000000000000000000000f",
+      "wishBytes": "0x5b62797465ff",
+      "wishText": "[byte�"
+    },
+    {
+      "wishId": "6",
+      "author": "0x0000000000000000000000000000000000000010",
+      "wishBytes": "0x576973682036",
+      "wishText": "Wish 6"
+    },
+    {
+      "wishId": "7",
+      "author": "0x0000000000000000000000000000000000000011",
+      "wishBytes": "0x576973682037",
+      "wishText": "Wish 7"
+    },
+    {
+      "wishId": "8",
+      "author": "0x0000000000000000000000000000000000000012",
+      "wishBytes": "0x576973682038",
+      "wishText": "Wish 8"
+    },
+    {
+      "wishId": "9",
+      "author": "0x0000000000000000000000000000000000000013",
+      "wishBytes": "0x576973682039",
+      "wishText": "Wish 9"
+    },
+    {
+      "wishId": "10",
+      "author": "0x0000000000000000000000000000000000000014",
+      "wishBytes": "0x57697368203130",
+      "wishText": "Wish 10"
+    },
+    {
+      "wishId": "11",
+      "author": "0x0000000000000000000000000000000000000015",
+      "wishBytes": "0x57697368203131",
+      "wishText": "Wish 11"
+    }
+  ]
+}

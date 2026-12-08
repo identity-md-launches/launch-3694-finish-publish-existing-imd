@@ -1,0 +1,10 @@
+/out/
+/cache/
+/broadcast/
+/node_modules/
+/web/node_modules/
+/web/dist/
+/web/.vite/
+/web/*.tsbuildinfo
+/web/*.tgz
+/test/scratch/

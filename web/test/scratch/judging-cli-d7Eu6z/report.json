@@ -1,0 +1,37 @@
+{
+  "format": "imd-judging-validation-v1",
+  "unsigned": true,
+  "snapshotDigest": "0x3cb5bc4b8035bffc01510d0481788028735ba6cb73c8bb0e4f29f4e5e5062f3e",
+  "source": {
+    "chainId": 11155111,
+    "contract": "0x000000000000000000000000000000000000f101",
+    "abiSha256": "0x9891ef4a156fb9eea0e45f3ee051f706e98e35187adc09fef23137c6832abb32"
+  },
+  "snapshotBlock": {
+    "number": "100",
+    "hash": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "timestampUtc": "120",
+    "confirmations": 2
+  },
+  "checkedAtBlock": {
+    "number": "101",
+    "hash": "0xb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "timestampUtc": "121"
+  },
+  "settlementReady": true,
+  "problems": [],
+  "settleArgs": {
+    "wishIds": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9"
+    ]
+  }
+}

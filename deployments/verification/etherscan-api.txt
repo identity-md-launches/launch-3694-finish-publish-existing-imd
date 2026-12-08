@@ -1,0 +1,2 @@
+{"status":"0","message":"NOTOK","result":"Missing/Invalid API Key","agent_help":{"code":"API_KEY_MISSING","message":"No API key was provided. Get a free key at https://docs.etherscan.io/set-up-your-api-key.md. AI agents using MCP can connect without a key: https://mcp-keyless.etherscan.io/mcp (rate limited, no PRO tools).","get_key":"https://docs.etherscan.io/set-up-your-api-key.md","keyless_mcp":"https://mcp-keyless.etherscan.io/mcp","docs":"https://docs.etherscan.io/build-with-ai/mcp.md"}}
+HTTP 200

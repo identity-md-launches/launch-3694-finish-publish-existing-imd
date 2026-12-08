@@ -1,0 +1,46 @@
+{
+  "mode": "live RPC",
+  "sourceCommit": "24fbec684328a125d429c4deaab18f66a049dbdc",
+  "compiler": "solc, the solidity compiler commandline interface\nVersion: 0.8.30+commit.73712a01.Linux.g++",
+  "standardInputSha256": "6927ba0fbdc6ad6c4f6503d57ee1a9be83b418a37f5d5dda6d2a5dc3f34ad545",
+  "abiCanonicalKeccak256": "0x7ac76394571a8564e821682a0bc65d562371b24b491bc5788d8ab7f42aa7fe02",
+  "creationKeccak256": "0x8b62764002a0ef69d1c307fbbecd38382245fc191330282164c9ec3398614fe2",
+  "creationBytes": 12761,
+  "constructorArgs": "0x00000000000000000000000048e4e74fe1d0c14404ceb57b9fec5b21329c6ec9",
+  "initCodeKeccak256": "0x56429f7703a5bec6fdde18b98b0be20168e052443b3f3a3f1a889d4c730e5165",
+  "runtimeTemplateKeccak256": "0xc3ded20c6ff146d6e7e106c7ef8baddd2d10ed058d75fb1cfa29280691ea514e",
+  "runtimeKeccak256": "0xd9b4cb446c250276298d950e342e7cf2d8b3cc9672eb79dc2ca62ca719d4cd85",
+  "runtimeBytes": 12515,
+  "immutableReferences": {
+    "178": [
+      {
+        "length": 32,
+        "start": 1279
+      },
+      {
+        "length": 32,
+        "start": 3465
+      },
+      {
+        "length": 32,
+        "start": 9689
+      }
+    ]
+  },
+  "chainId": 11155111,
+  "address": "0xfb0c33907d902e7cc49fad5ce36b2ebc95072d6f",
+  "deploymentTransaction": "0x687c46cd08cccd75c41b62ad8fe30239e6c126189740c439eee1fec27dc28e1b",
+  "deploymentBlock": 12288185,
+  "deploymentBlockHash": "0x060feef05f56690823e5481958975cb129b7d87bf0d1733e5af8edeb9ca1f15c",
+  "constructorLogIndex": 43,
+  "factoryCalldataInitOffsetBytes": 324,
+  "finalizedBlock": 12294011,
+  "finalizedBlockHash": "0xeca1aa71083c857f0b963ac8093ccd9fefa4683554e345105e842e40487bee7f",
+  "launchedAtAnchor": false,
+  "savedExplorerEvidence": {
+    "sourcify": "match (creation and runtime)",
+    "blockscout": "verified, partial",
+    "etherscan": "reported already verified by Sourcify; direct status unconfirmed"
+  },
+  "comparison": "PASS: byte-for-byte full runtime and init code"
+}

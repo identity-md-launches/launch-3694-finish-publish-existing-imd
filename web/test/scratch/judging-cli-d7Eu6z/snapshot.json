@@ -1,0 +1,138 @@
+{
+  "format": "imd-judging-snapshot-v1",
+  "source": {
+    "chainId": 11155111,
+    "contract": "0x000000000000000000000000000000000000f101",
+    "abiSha256": "0x9891ef4a156fb9eea0e45f3ee051f706e98e35187adc09fef23137c6832abb32"
+  },
+  "block": {
+    "number": "100",
+    "hash": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "timestampUtc": "120",
+    "confirmations": 2
+  },
+  "counts": {
+    "wishCount": "12",
+    "eligibleCount": "12",
+    "ornamentCount": "6",
+    "slotCount": 10000
+  },
+  "cutoff": {
+    "deadlineUtc": "100",
+    "settlementWindowSeconds": "100",
+    "settlementEndUtc": "200"
+  },
+  "commitments": {
+    "judgingPolicySha256": "0xc3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+    "judgingPolicyURI": "ipfs://published-policy",
+    "slotDataVersion": 1,
+    "slotDataSha256": "0xd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+    "judge": "0x0000000000000000000000000000000000000003",
+    "winnerSharesBps": [
+      1000,
+      1000,
+      1000,
+      1000,
+      1000,
+      1000,
+      1000,
+      1000,
+      1000,
+      1000
+    ],
+    "failureRule": 0,
+    "failureRuleConfigured": true,
+    "launched": true,
+    "outcome": 0,
+    "owner": "0x0000000000000000000000000000000000000001",
+    "pendingOwner": "0x0000000000000000000000000000000000000000",
+    "feeBeneficiary": "0x0000000000000000000000000000000000000002"
+  },
+  "finance": {
+    "treasuryWei": "10007",
+    "refundsAvailable": false
+  },
+  "pagination": {
+    "pageSize": 5,
+    "pages": [
+      {
+        "start": "0",
+        "requested": 5,
+        "returned": 5
+      },
+      {
+        "start": "5",
+        "requested": 5,
+        "returned": 5
+      },
+      {
+        "start": "10",
+        "requested": 2,
+        "returned": 2
+      }
+    ]
+  },
+  "entries": [
+    {
+      "id": "0",
+      "author": "0x000000000000000000000000000000000000000a",
+      "wishBytes": "0x576973682030"
+    },
+    {
+      "id": "1",
+      "author": "0x000000000000000000000000000000000000000b",
+      "wishBytes": "0x576973682031"
+    },
+    {
+      "id": "2",
+      "author": "0x000000000000000000000000000000000000000c",
+      "wishBytes": "0x576973682032"
+    },
+    {
+      "id": "3",
+      "author": "0x000000000000000000000000000000000000000d",
+      "wishBytes": "0x576973682033"
+    },
+    {
+      "id": "4",
+      "author": "0x000000000000000000000000000000000000000e",
+      "wishBytes": "0xe69a96e3818be38184e5858920f09f90b8f09f8e84"
+    },
+    {
+      "id": "5",
+      "author": "0x000000000000000000000000000000000000000f",
+      "wishBytes": "0x5b627974655d"
+    },
+    {
+      "id": "6",
+      "author": "0x0000000000000000000000000000000000000010",
+      "wishBytes": "0x576973682036"
+    },
+    {
+      "id": "7",
+      "author": "0x0000000000000000000000000000000000000011",
+      "wishBytes": "0x576973682037"
+    },
+    {
+      "id": "8",
+      "author": "0x0000000000000000000000000000000000000012",
+      "wishBytes": "0x576973682038"
+    },
+    {
+      "id": "9",
+      "author": "0x0000000000000000000000000000000000000013",
+      "wishBytes": "0x576973682039"
+    },
+    {
+      "id": "10",
+      "author": "0x0000000000000000000000000000000000000014",
+      "wishBytes": "0x57697368203130"
+    },
+    {
+      "id": "11",
+      "author": "0x0000000000000000000000000000000000000015",
+      "wishBytes": "0x57697368203131"
+    }
+  ],
+  "digest": "0x3cb5bc4b8035bffc01510d0481788028735ba6cb73c8bb0e4f29f4e5e5062f3e"
+}

@@ -1,0 +1,5 @@
+event: message
+data: {"result":{"content":[{"type":"text","text":"{\n  \"ok\": false,\n  \"error\": \"Etherscan API proxy rate limit exceeded\",\n  \"details\": {\n    \"httpStatus\": 429,\n    \"rateLimitScope\": \"global-12h\",\n    \"bodySnippet\": \"rate limit exceeded (global-12h cap)\"\n  }\n}"}],"isError":true},"jsonrpc":"2.0","id":2}
+
+
+HTTP 200
