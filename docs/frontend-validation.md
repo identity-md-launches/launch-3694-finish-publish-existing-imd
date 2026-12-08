@@ -45,12 +45,12 @@ The fixture is a mock. The reorg behaviour of real nodes beyond the curl checks 
 - Deployed contract on Sepolia, read through https://ethereum-sepolia-rpc.publicnode.com: code is present, owner() = feeBeneficiary() = 0x48E4E74fE1d0c14404cEB57B9fec5b21329C6ec9, launched() = false, 0 ornaments, 0 wishes, slotData unset.
 - Model: "Balsam Fir" by vinish.dev (CC BY 4.0). Source SHA-256 a0609f00…58b8 (1,352,012 bytes) is verified by `web/scripts/build-assets.mjs`. Modifications:
   - meshopt geometry compression in both LODs
-  - KTX2 textures in both LODs (`KHR_texture_basisu`): bark colour is ETC1S; the needle colour+alpha and bark normal maps are UASTC with Zstandard
+  - textures: external same-origin WebP files (`fir-bark.webp`, `fir-bark-normal.webp`, `fir-needles.webp`) shared by both LODs. (A superseded build used KTX2/`KHR_texture_basisu`; it was removed with the Basis build plugin and `ktx2-encoder`.)
   - LOD1 simplifies only the needles and cones to 35%; the woody Trunk mesh is kept unchanged
   - ornaments, lights, gifts and the topper are added in the scene
 
   The page footer credits the model.
-- KTX2 decoding: `GLTFLoader` uses `KTX2Loader` with `./basis/basis_transcoder.{js,wasm}`, which the Vite build copies same-origin from `three/examples/jsm/libs/basis`. The meshopt decoder is bundled same-origin.
+- Decoding: `GLTFLoader` uses the meshopt decoder, bundled same-origin. There is no KTX2Loader, no Basis transcoder and no `dist/basis/` directory (`web/tests/unit.test.ts` asserts the last).
 - Slots: `web/public/slots/slots-v1.json` holds 10,000 records sampled on the Trunk branch triangles. It binds the source digest, the new LOD digests and the coordinate convention. SHA-256: **e8b16598b7864600bfb8335ce697cf065409d7954572bcf8b4aa48b835aadec7**. Purchases stay disabled until the contract's slotData equals this version and digest. The owner panel's "Commit this site's slot file" control sends the digest of the file the page loaded. The contract's slotData is still unset, so the new digest does not conflict with any on-chain commitment.
 
 ## Results
@@ -59,10 +59,10 @@ The fixture is a mock. The reorg behaviour of real nodes beyond the curl checks 
 - `npm run build` (`tsc -b` + `vite build` + manifest): passed.
 - `npm run typecheck`: passed.
 - `npx vitest run` (revision 2): 23/23 passed; 27/27 in revision 3 with `tests/export-snapshot.test.ts`. This includes `tests/revision.test.ts`, which covers:
-  - Each exported GLB is decoded (meshopt and quantization), and its Trunk triangles are transformed by the node's world matrix. Every slot-file contact point is checked against them.
+  - Each exported LOD (`.gltf` + `.bin`) is decoded (meshopt and quantization), and its Trunk triangles are transformed by the node's world matrix. Every slot-file contact point is checked against them.
     - LOD0: 0 misses out of 10,000 at 2 mm, worst contact 0.52 mm.
     - LOD1: 0 misses out of 10,000, worst contact 0.52 mm. Both LODs use the same 7,016 Trunk triangles.
-  - Each LOD declares `KHR_texture_basisu`, and all three of its textures are `image/ktx2`. Each GLB's digest equals the one bound in the slot file.
+  - *(Superseded build; current check below.)* Each LOD declared `KHR_texture_basisu` with `image/ktx2` textures. The current `tests/revision.test.ts` asserts the opposite: each `.gltf` LOD does not use `KHR_texture_basisu` and references the external same-origin WebP textures, and `scripts/build-assets.mjs` pins each file's SHA-256.
   - Picking uses `pickSlot`, which tests the ray against spheres at the slot-file centres and never against LOD render meshes. The 200 radial rays from the fixture (10,000 ornaments) give the same slot at both LODs by construction:
     - 100 rays hit the intended slot.
     - The other 100 first enter a different ornament that stands in front on the same line, which is occlusion.
@@ -118,7 +118,7 @@ How each column was measured:
 
 How to read the table:
 - Frame times come from a CPU software rasteriser and only a few frames, so they say nothing about GPU devices. Only the draw calls, triangles, bytes and memory carry over to real devices.
-- SwiftShader exposes no ETC/ASTC/BC formats, so KTX2Loader transcoded the textures to RGBA32 here.
+- *(Superseded build.)* These rows were measured when textures were KTX2; SwiftShader exposed no ETC/ASTC/BC formats, so KTX2Loader transcoded them to RGBA32. The current build loads WebP textures and has no KTX2Loader.
 - The 10,000-ornament close-up draws every ornament at near detail (2.5 M triangles). The ornament LOD switches by distance from the tree centre, not per instance.
 
 ### Design-critic probe

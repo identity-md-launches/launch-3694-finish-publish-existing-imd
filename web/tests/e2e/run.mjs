@@ -76,7 +76,7 @@ try {
     check("live read: sale state shown", true, await page.locator(".pill").innerText());
     check("live read: confirmed block shown", await page.getByText(/Confirmed state at block \d+/).isVisible());
     const buy = page.getByRole("button", { name: /^Buy for/ });
-    check("buy disabled; sale-state reason shown before the wallet reason", await buy.isDisabled() && await page.getByText("Sales and wish entries are closed in this release.").isVisible());
+    check("buy disabled; sale-state reason shown before the wallet reason", await buy.isDisabled() && await page.getByText("Sales and wish entries are closed. They open only after the owner approves the published terms and calls launch()").isVisible());
     check("main action within first screen at 390x844", (await buy.boundingBox()).y + 44 <= 844, JSON.stringify(await buy.boundingBox()));
     check("no horizontal scroll at 390", (await overflow(page)) <= 0);
     await page.waitForFunction(() => !document.querySelector(".scene-msg"), null, { timeout: 60000 });
@@ -122,7 +122,7 @@ try {
     await page.getByLabel(/Slot number, owner address/).fill("1234");
     check("search runs on confirmed state", await page.getByText(/\d+ found/).isVisible());
     await page.getByRole("button", { name: "Wish" }).click();
-    check("wish note explains the closed entries first", await page.getByText("Sales and wish entries are closed in this release.").isVisible());
+    check("wish note explains the closed entries first", await page.getByText("Sales and wish entries are closed. They open only after the owner approves the published terms and calls launch()").isVisible());
     await page.getByRole("button", { name: "Rules" }).click();
     check("rules show V1 configuration and liabilities", await page.getByRole("heading", { name: "Funds held, same block" }).isVisible());
     check("no console errors or failed local requests (visitor)", errs.length === 0, errs.join(" | "));

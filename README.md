@@ -8,6 +8,22 @@ proxy or owner withdrawal.
 - ABI: [deployments/abi/ImdChristmasTree.json](deployments/abi/ImdChristmasTree.json)
 - What was changed for the launch and why: [ADAPTATION.md](docs/ADAPTATION.md)
 
+## Website
+
+The interactive site is in `web/` (Vite, React, TypeScript, three.js, wagmi). Its committed static export is `dist/` at the repository root, which IMD hosting serves as is. It uses relative asset URLs (`base: "./"`), so it also works under a gateway subpath. Requires Node.js 24 and npm.
+
+```sh
+cd web
+npm ci                # install exact versions from package-lock.json
+npm run dev           # local development server
+npm run build         # tsc -b, vite build to web/dist, imd-deployment.json, then copy to ../dist
+npm run preview       # serve the built web/dist locally
+npm run typecheck
+npm test              # vitest (run after the build; it checks the export)
+```
+
+Any static file server over `dist/` also previews the export. Append `?fixture=0`, `?fixture=100` or `?fixture=10000` for labelled synthetic ornament fixtures. Design tokens and components: [DESIGN.md](DESIGN.md). Browser and interaction results: [docs/frontend-validation.md](docs/frontend-validation.md). More web detail: [web/README.md](web/README.md).
+
 ## Build and test
 
 Foundry with Solidity 0.8.30 (pinned in `foundry.toml`); `lib/forge-std` is vendored.

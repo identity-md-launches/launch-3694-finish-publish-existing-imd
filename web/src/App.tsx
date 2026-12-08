@@ -6,7 +6,7 @@ import { BlockChangedError, makePublicClient, readAccount, readTree, readWishes,
 import { colorToHex, explainError, formatDuration, formatEth, formatUtc, hexToColor, sha256Hex, short, utf8Bytes, validAddress, ZERO, ZERO32 } from "./lib";
 import { TreeScene, type ViewName } from "./scene/TreeScene";
 import { fixtureOrnaments, loadSlots, parseSlot, type LoadedSlots } from "./scene/slots";
-import { canDispatch, RELEASE_CLOSED, refundAmounts } from "./release";
+import { canDispatch, RELEASE_CLOSED, RELEASE_CLOSED_NOTE, refundAmounts } from "./release";
 import { ConnectSheet } from "./wallet/ConnectSheet";
 
 type Tab = "hang" | "find" | "wish" | "account" | "rules" | "setup" | "export";
@@ -416,7 +416,7 @@ function HangForm(p: {
         Buy for {price == null ? `${KINDS[kind - 1].eth} ETH` : formatEth(price)}
       </button>
       {checkErr ? <p id="buy-note" className="note err" role="alert">{checkErr}</p>
-        : <p id="buy-note" className="note" role="status">{checking ? "Checking slot availability…" : releaseClosed ? RELEASE_CLOSED : raceMsg || reason || "Gas is extra. Your address, ornament and wish are public and permanent."}</p>}
+        : <p id="buy-note" className="note" role="status">{checking ? "Checking slot availability…" : releaseClosed ? RELEASE_CLOSED_NOTE : raceMsg || reason || "Gas is extra. Your address, ornament and wish are public and permanent."}</p>}
       <button className="btn btn-ghost" aria-pressed={picking} onClick={() => setPicking(!picking)} disabled={!p.slots}>{picking ? "Done picking" : "Pick a free slot on the tree"}</button>
       {slot != null && <p className="hint" role="status">Slot {slot} is {taken ? "occupied" : p.tree ? "available in this view" : "selected"}.</p>}
       <label>Referrer <span className="hint">optional; must already own an ornament</span>
@@ -454,7 +454,7 @@ function WishPanel({ tree, acct, ready, busy, run }: { tree: TreeState | null; a
   const [wish, setWish] = useState("");
   const bytes = utf8Bytes(wish);
   const reason = reasonFor([
-    [!canDispatch("submitWish", FIXTURE), RELEASE_CLOSED],
+    [!canDispatch("submitWish", FIXTURE), RELEASE_CLOSED_NOTE],
     [!ready, "Connect a wallet on the right network to enter a wish."],
     [!!acct?.hasWish, "This address already has a judged wish. Each address gets one."],
     [wish.trim() === "", "Write a wish first."],

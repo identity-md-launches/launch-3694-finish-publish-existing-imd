@@ -211,13 +211,22 @@ export async function interact(page, context, mobile, initial, { patience = 1 } 
         return { x, y, depth: (camera.position.x - row[3]) ** 2 + (camera.position.y - row[4]) ** 2 + (camera.position.z - row[5]) ** 2 };
       }).filter(Boolean).sort((a, b) => a.depth - b.depth).slice(0, 10);
     });
-    let picked = null;
+    let picked = null, viaChooser = false, choiceCount = 0;
     for (const candidate of candidates) {
       if (client) {
         await touch(client, "touchStart", [[candidate.x, candidate.y]]);
         await touch(client, "touchEnd");
       } else {
         await page.mouse.click(candidate.x, candidate.y);
+      }
+      // A tap that touches several slots opens the "Which ornament?" chooser (ambiguity handling);
+      // complete the pick the way a visitor would, by choosing the first listed slot.
+      const chooser = page.getByTestId("pick-choices");
+      if (await chooser.count() === 1 && await chooser.isVisible()) {
+        const option = chooser.locator(".choices button").first();
+        choiceCount = await chooser.locator(".choices button").count();
+        await press(option, page);
+        viaChooser = true;
       }
       if (await input.count() !== 1) break;
       const value = await input.inputValue();
@@ -226,7 +235,7 @@ export async function interact(page, context, mobile, initial, { patience = 1 } 
         break;
       }
     }
-    record("canvas slot pick updates visible control", picked !== null, { candidates: candidates.length, picked });
+    record("canvas slot pick updates visible control", picked !== null, { candidates: candidates.length, picked, viaChooser, choiceCount });
   } finally {
     await client?.detach();
   }
