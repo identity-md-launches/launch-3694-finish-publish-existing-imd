@@ -68,12 +68,19 @@ export const resetLearnedProviders = () => learned.clear();
 const providerFor = (url: string) => { let p = learned.get(url); if (!p) { p = profileFor(url); learned.set(url, p); } return p; };
 
 export interface CachedLog { id: string; block: string; kind: number }
+/** A completed scan whose target block hash was re-checked as canonical: the last verified total. */
+export interface VerifiedPoint { block: string; hash: string; logs: CachedLog[] }
 export interface Checkpoint {
   /** Every block up to here has been read (logs below are complete). */
   scannedTo: string;
   /** Hash of block scannedTo when it was the confirmed target, else null (a mid-scan checkpoint). */
   hash: string | null;
   logs: CachedLog[];
+  /**
+   * The last complete verified scan, kept apart from the resumable progress above so a failure
+   * part-way through a later scan (or a reload after it) never loses it.
+   */
+  verified?: VerifiedPoint | null;
 }
 export interface Store { get(key: string): string | null; set(key: string, value: string): void; remove(key: string): void }
 export const localStore = (): Store => ({
@@ -88,9 +95,18 @@ export function loadCheckpoint(store: Store, key: string): Checkpoint | null {
   if (!raw) return null;
   try {
     const c = JSON.parse(raw) as Checkpoint;
-    if (!/^\d+$/.test(c.scannedTo) || !Array.isArray(c.logs) || (c.hash != null && !/^0x[0-9a-f]{64}$/i.test(c.hash))) throw new Error("bad");
+    const hashOk = (h: unknown) => typeof h === "string" && /^0x[0-9a-f]{64}$/i.test(h);
+    if (!/^\d+$/.test(c.scannedTo) || !Array.isArray(c.logs) || (c.hash != null && !hashOk(c.hash))) throw new Error("bad");
+    if (c.verified != null && (!/^\d+$/.test(c.verified.block) || !hashOk(c.verified.hash) || !Array.isArray(c.verified.logs))) throw new Error("bad");
     return c;
   } catch { store.remove(key); return null; }
+}
+
+/** The last verified point of a checkpoint (older entries kept it only as a hashed checkpoint). */
+export function lastVerified(cp: Checkpoint | null): VerifiedPoint | null {
+  if (!cp) return null;
+  if (cp.verified) return cp.verified;
+  return cp.hash ? { block: cp.scannedTo, hash: cp.hash, logs: cp.logs } : null;
 }
 
 export interface Verified { total: bigint; count: number; block: bigint }
@@ -148,7 +164,7 @@ async function call(rpc: RpcFn, url: string, method: string, params: unknown[], 
  * Bring the checkpoint for `key` up to `toBlock` and return the verified referral logs. Throws
  * ScanError (progress kept in the store) when a range cannot be read from any provider.
  */
-export async function scanReferralLogs(o: ScanOptions): Promise<{ logs: CachedLog[]; block: bigint }> {
+export async function scanReferralLogs(o: ScanOptions): Promise<{ logs: CachedLog[]; block: bigint; hash: string }> {
   const rpc = o.rpc ?? fetchRpc();
   const sleep = o.sleep ?? delay;
   const timeoutMs = o.timeoutMs ?? 10_000, attempts = o.attempts ?? 3, deploy = o.deployBlock ?? DEPLOY_BLOCK;
@@ -156,27 +172,38 @@ export async function scanReferralLogs(o: ScanOptions): Promise<{ logs: CachedLo
   if (providers.length === 0) throw new ScanError("No RPC is configured.", { from: deploy, to: o.toBlock, cursor: deploy });
   const contract = o.contract.toLowerCase(), refTopic = topicOf(o.referrer);
   const logs = new Map<string, CachedLog>();
+  const toHash = o.toHash.toLowerCase();
+  /** The canonical hash of block n from the first provider that answers, or null when none does. */
+  const canonical = async (n: bigint): Promise<string | null> => {
+    for (const p of providers) {
+      try {
+        const b = await call(rpc, p.url, "eth_getBlockByNumber", [hex(n), false], o.signal, timeoutMs) as { hash?: string } | null;
+        if (b?.hash) return b.hash.toLowerCase();
+      } catch (e) { if (o.signal.aborted) throw abortError(); void e; }
+    }
+    return null;
+  };
   let cp = loadCheckpoint(o.store, o.key);
+  let verified = lastVerified(cp);
   let start = deploy;
   if (cp) {
     for (const l of cp.logs) logs.set(l.id, l);
     const at = BigInt(cp.scannedTo);
     let sameChain = false;
     if (cp.hash) {
-      // the checkpoint's block must still be canonical, otherwise rewind and read that window again
-      for (const p of providers) {
-        try {
-          const b = await call(rpc, p.url, "eth_getBlockByNumber", [hex(at), false], o.signal, timeoutMs) as { hash?: string } | null;
-          if (b?.hash) { sameChain = b.hash.toLowerCase() === cp.hash.toLowerCase(); break; }
-        } catch (e) { if (o.signal.aborted) throw abortError(); void e; }
-      }
+      // the checkpoint's block must still be canonical (and, at the requested height, be the
+      // requested block), otherwise rewind and read that window again
+      const now = await canonical(at);
+      sameChain = now === cp.hash.toLowerCase() && (at !== o.toBlock || now === toHash);
     }
-    if (sameChain && at >= o.toBlock) return { logs: [...logs.values()], block: at };
-    start = sameChain ? at + 1n : (at + 1n > deploy + REORG_WINDOW ? at + 1n - REORG_WINDOW : deploy);
+    if (sameChain && at >= o.toBlock) return { logs: [...logs.values()], block: at, hash: cp.hash!.toLowerCase() };
+    // a reorg (or a lower requested head) rewinds below the lower of the checkpoint and the target
+    const base = at < o.toBlock ? at : o.toBlock;
+    start = sameChain ? at + 1n : (base + 1n > deploy + REORG_WINDOW ? base + 1n - REORG_WINDOW : deploy);
     for (const [id, l] of logs) if (BigInt(l.block) >= start) logs.delete(id);
   }
   const save = (scannedTo: bigint, hash: string | null) => {
-    cp = { scannedTo: scannedTo.toString(), hash, logs: [...logs.values()] };
+    cp = { scannedTo: scannedTo.toString(), hash, logs: [...logs.values()], verified };
     o.store.set(o.key, JSON.stringify(cp));
   };
   let preferred = 0;
@@ -231,11 +258,20 @@ export async function scanReferralLogs(o: ScanOptions): Promise<{ logs: CachedLo
       logs.set(id, { id, block: BigInt(l.blockNumber).toString(), kind: kindOf(l.data) });
     }
     cursor = done.end + 1n;
-    save(done.end, done.end === o.toBlock ? o.toHash : null);
+    save(done.end, null); // resumable progress only; verified once the target is re-checked below
     o.onProgress?.({ from: deploy, to: o.toBlock, cursor });
   }
-  if (cursor === start) save(o.toBlock, o.toHash); // nothing new to read: still record the verified block
-  return { logs: [...logs.values()], block: o.toBlock };
+  if (o.signal.aborted) throw abortError();
+  // Before calling the result verified, the target block must still be the canonical one: a reorg
+  // during the read (or a stale requested hash) leaves it unverified and the next scan rewinds.
+  const progress = { from: deploy, to: o.toBlock, cursor };
+  let now = await canonical(o.toBlock);
+  if (now == null) { await sleep(1000, o.signal); now = await canonical(o.toBlock); }
+  if (now == null) throw new ScanError(`Block ${o.toBlock.toLocaleString("en-US")} could not be re-checked as canonical on any provider, so the total is not marked verified.`, progress);
+  if (now !== toHash) throw new ScanError(`Block ${o.toBlock.toLocaleString("en-US")} was replaced by a chain reorganisation while reading; the total is not marked verified.`, progress);
+  verified = { block: o.toBlock.toString(), hash: toHash, logs: [...logs.values()] };
+  save(o.toBlock, toHash);
+  return { logs: [...logs.values()], block: o.toBlock, hash: toHash };
 }
 
 // ---------------------------------------------------------------- one wallet's earnings over time
@@ -244,6 +280,8 @@ export interface EarningsState {
   status: "idle" | "scanning" | "ok" | "error";
   /** Last complete, hash-checked total; kept through later failures and never replaced by zero. */
   verified: Verified | null;
+  /** Canonical hash of verified.block when it was verified. */
+  verifiedHash: string | null;
   /** The confirmed block the current or last scan is aiming for. */
   target: bigint | null;
   progress: Progress | null;
@@ -255,38 +293,48 @@ export interface EarningsState {
  * block is requested, stopped for good by stop() (wallet or network change, unmount).
  */
 export class EarningsTracker {
-  state: EarningsState = { status: "idle", verified: null, target: null, progress: null, error: null };
+  state: EarningsState = { status: "idle", verified: null, verifiedHash: null, target: null, progress: null, error: null };
   private ctl = new AbortController();
   private running = false;
+  /** The newest requested confirmed block, replaced whenever its height or its hash changes. */
   private want: { block: bigint; hash: string } | null = null;
+  /** The request the current verified total answers; the loop runs until it is `want`. */
+  private settled: { block: bigint; hash: string } | null = null;
   constructor(private o: Omit<ScanOptions, "toBlock" | "toHash" | "signal" | "onProgress"> & { prices: readonly bigint[]; onChange: (s: EarningsState) => void }) {
-    const cp = loadCheckpoint(o.store, o.key);
-    if (cp?.hash) {
-      try { this.state = { ...this.state, verified: totalsOf(cp.logs, o.prices, BigInt(cp.scannedTo)) }; } catch { /* shown after a scan */ }
+    // the last verified total survives a failed later scan and a reload; it is labelled with its block
+    const v = lastVerified(loadCheckpoint(o.store, o.key));
+    if (v) {
+      try { this.state = { ...this.state, verified: totalsOf(v.logs, o.prices, BigInt(v.block)), verifiedHash: v.hash.toLowerCase() }; } catch { /* shown after a scan */ }
     }
   }
   private set(s: Partial<EarningsState>) { this.state = { ...this.state, ...s }; this.o.onChange(this.state); }
   get stopped() { return this.ctl.signal.aborted; }
-  /** Ask for totals at this confirmed block; ignored while a scan for it (or newer) runs. */
+  /**
+   * Ask for totals at this confirmed block. A new height or a new hash at any height (a reorg)
+   * replaces the target; a running scan finishes first and the loop then scans for the new one.
+   * Repeating the request that last failed waits for retry().
+   */
   request(block: bigint, hash: string) {
     if (this.stopped) return;
-    if (!this.want || block > this.want.block) this.want = { block, hash };
-    if (!this.running && !(this.state.status === "error" && this.state.target === block)) void this.loop();
+    const h = hash.toLowerCase();
+    if (this.want && this.want.block === block && this.want.hash === h) return;
+    this.want = { block, hash: h };
+    if (!this.running) void this.loop();
   }
   /** Retry after a failure, at the newest requested block. */
-  retry() { if (!this.stopped && !this.running && this.want) void this.loop(); }
+  retry() { if (!this.stopped && !this.running && this.want && this.want !== this.settled) void this.loop(); }
   stop() { this.ctl.abort(); }
   private async loop() {
     this.running = true;
     try {
-      while (this.want && !this.stopped && (!this.state.verified || this.state.verified.block < this.want.block || this.state.status !== "ok")) {
+      while (this.want && !this.stopped && this.want !== this.settled) {
         const t = this.want;
         this.set({ status: "scanning", target: t.block, error: null });
         try {
           const r = await scanReferralLogs({ ...this.o, toBlock: t.block, toHash: t.hash, signal: this.ctl.signal, onProgress: (progress) => { if (!this.stopped) this.set({ progress }); } });
           if (this.stopped) return;
-          this.set({ status: "ok", verified: totalsOf(r.logs, this.o.prices, r.block), progress: null });
-          if (this.want.block <= r.block) break;
+          this.settled = t;
+          this.set({ status: "ok", verified: totalsOf(r.logs, this.o.prices, r.block), verifiedHash: r.hash, progress: null });
         } catch (e) {
           if (this.stopped || (e as Error).name === "AbortError") return;
           this.set({ status: "error", error: (e as Error).message ?? String(e), progress: e instanceof ScanError ? e.progress : this.state.progress });

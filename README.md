@@ -80,3 +80,5 @@ splits 60% gifts, 25% eligible referrer (else to gifts), 10% founder and 5% oper
 to `feeBeneficiary`).
 
 Revision 4 regression checks: `npx vitest run` (includes tests/revision4.test.ts) and `node tests/e2e/revision4.mjs` from web/ (set `SKIP_SLOW=1` to skip the slow-provider case). Results and limitations are in docs/frontend-validation.md.
+
+Revision 5 regression checks, from web/: `npx vitest run` (includes `tests/revision5.test.ts`: same-height reorgs, the canonical-hash recheck, the persisted last verified total, single sRGB conversion) and `node tests/e2e/revision5.mjs` (the landscape View menu at 667x375 and 844x390; needs Playwright Chromium). Latest results: build and typecheck passed; 131 unit tests passed and 2 live tests skipped; the opt-in live test passed 2/2. Details and limitations, including the design probe that did not complete, are in docs/frontend-validation.md.

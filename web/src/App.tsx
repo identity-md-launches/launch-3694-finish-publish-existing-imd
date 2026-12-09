@@ -207,6 +207,12 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
   useEffect(() => { scene.current?.setPickEmpty(picking); }, [picking]);
 
   const [viewsOpen, setViewsOpen] = useState(false);
+  // the open camera menu: sized to the room above its toggle, with the current view scrolled into it
+  useEffect(() => {
+    if (!viewsOpen) return;
+    sizeViewsMenu();
+    document.querySelector<HTMLElement>(".views.menu-open .view.on")?.scrollIntoView({ block: "nearest" });
+  }, [viewsOpen]);
   // Escape: cancel branch selection first, else close the phone sheet
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -275,6 +281,7 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
       // CSS positions the camera bar from these: under the header on portrait phones, 8 px above the dock elsewhere
       root.style.setProperty("--top-h", `${Math.round(top?.getBoundingClientRect().bottom ?? 0)}px`);
       if (d && d.height > 0) root.style.setProperty("--dock-top", `${Math.ceil(innerHeight - d.top)}px`);
+      sizeViewsMenu();
       if (isNarrow) {
         // phone: the open sheet or, when collapsed, the dock is the bottom obstruction
         const r = p ?? d;
@@ -751,12 +758,24 @@ export function ReferPanel({ rt, client, tree, acct, acctError, onRetry, address
 }
 
 /**
+ * Room for the compact camera menu, which opens upward from its toggle on short landscape screens:
+ * from the bottom of the header to 4 px above the toggle, less an 8 px margin. Stored as
+ * --views-room, the menu's max-height; its list scrolls when the five options need more.
+ */
+function sizeViewsMenu() {
+  const top = document.querySelector<HTMLElement>(".top"), views = document.querySelector<HTMLElement>(".views");
+  if (!views) return;
+  const room = Math.floor(views.getBoundingClientRect().top - 4 - (top?.getBoundingClientRect().bottom ?? 0) - 8);
+  document.documentElement.style.setProperty("--views-room", `${Math.max(88, room)}px`);
+}
+
+/**
  * One wallet's referral credits, scanned from OrnamentBought logs (see referrals.ts). The tracker is
  * replaced, and its scan stopped, when the wallet, chain or contract changes; a newer confirmed
  * block only asks the running tracker to catch up, so a slow scan is never restarted.
  */
 export function useReferralEarnings(rt: Runtime, address: Address | undefined, tree: TreeState | null) {
-  const idle: EarningsState = { status: "idle", verified: null, target: null, progress: null, error: null };
+  const idle: EarningsState = { status: "idle", verified: null, verifiedHash: null, target: null, progress: null, error: null };
   const [state, setState] = useState<EarningsState>(idle);
   const tracker = useRef<EarningsTracker | null>(null);
   const prices = tree?.prices;
@@ -792,11 +811,12 @@ export function EarningsStatus({ e, onRetry }: { e: EarningsState; onRetry: () =
   const pct = e.progress && e.progress.to >= e.progress.from
     ? Math.min(100, Math.floor(Number(e.progress.cursor - e.progress.from) * 100 / Math.max(1, Number(e.progress.to - e.progress.from + 1n)))) : 0;
   let text: React.ReactNode = null, tone = "note flush";
-  if (e.status === "scanning") text = <>{v ? `Verified at block ${v.block}. ` : ""}Reading purchase logs{e.target != null ? ` to block ${e.target}` : ""}: <span className="num">{pct}%</span></>;
+  if (e.status === "scanning") text = <>{v ? `Last verified at block ${v.block}. ` : ""}Reading purchase logs{e.target != null ? ` to block ${e.target}` : ""}: <span className="num">{pct}%</span></>;
   else if (e.status === "error") {
     tone = "note flush warn";
     text = <>{v ? `Stale: last verified at block ${v.block}. ` : "Unavailable: no verified total yet, so none is shown. "}Couldn’t finish reading referral history. {e.error} <button className="link" onClick={onRetry} data-testid="ref-retry">Retry</button></>;
-  } else if (e.status === "ok" && v) text = stale ? `Stale: verified at block ${v.block}, newer blocks pending.` : `Verified at confirmed block ${v.block}.`;
+  } else if (e.status === "idle" && v) text = `Last verified at block ${v.block}; not yet re-checked against the current chain.`;
+  else if (e.status === "ok" && v) text = stale ? `Stale: verified at block ${v.block}, newer blocks pending.` : `Verified at confirmed block ${v.block}.`;
   if (!text) return null;
   return <>
     <p className={tone} role="status" aria-live="polite" data-testid="ref-earnings-status">{text}</p>

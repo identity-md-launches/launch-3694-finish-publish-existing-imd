@@ -26,7 +26,7 @@ function merge(parts: Part[]): THREE.BufferGeometry {
     if (!n.attributes.normal) n.computeVertexNormals();
     const count = n.attributes.position.count;
     const col = new Float32Array(count * 3), acc = new Float32Array(count);
-    c.setHex(accent ?? 0xffffff).convertSRGBToLinear();
+    c.setHex(accent ?? 0xffffff); // setHex reads sRGB into the linear working space: one conversion
     for (let i = 0; i < count; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; acc[i] = accent == null ? 0 : 1; }
     n.setAttribute("color", new THREE.BufferAttribute(col, 3));
     n.setAttribute("accent", new THREE.BufferAttribute(acc, 1));

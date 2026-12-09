@@ -30,7 +30,7 @@ describe("close-up framing", () => {
 });
 
 describe("frog face", () => {
-  const lin = (hex: number) => new THREE.Color().setHex(hex).convertSRGBToLinear();
+  const lin = (hex: number) => new THREE.Color(hex); // the single sRGB -> linear conversion merge() applies
   const LIP = lin(0x8a3a2c), WHITE = lin(0xf7f4ea);
   function firstHits(g: THREE.BufferGeometry, yaw: number) {
     const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.FrontSide }));

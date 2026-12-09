@@ -120,8 +120,9 @@ describe("referral log scan", () => {
   it("keeps every Sentio request at 1,000 blocks or fewer and finds every credited purchase", async () => {
     const c = chain(buys), s = mem();
     const r = await scanReferralLogs({ ...base(c.rpc, s, [SENTIO]), toBlock: HEAD, toHash: hashOf(HEAD), signal: new AbortController().signal });
-    expect(c.calls.every((x) => x.to! - x.from! + 1n <= 1000n)).toBe(true);
-    expect(c.calls[0].from).toBe(DEPLOY_BLOCK); expect(c.calls.at(-1)!.to).toBe(HEAD);
+    const ranges = c.calls.filter((x) => x.filter); // eth_getBlockByNumber re-checks the target hash at the end
+    expect(ranges.every((x) => x.to! - x.from! + 1n <= 1000n)).toBe(true);
+    expect(ranges[0].from).toBe(DEPLOY_BLOCK); expect(ranges.at(-1)!.to).toBe(HEAD);
     expect(totalsOf(r.logs, PRICES, r.block)).toEqual({ total: expected, count: 3, block: HEAD });
   });
   it("splits adaptively when an unknown provider states a smaller limit, or none", async () => {
@@ -286,7 +287,7 @@ describe("public refresh slower than the 24 s interval", () => {
 });
 
 describe("Pepe colours", () => {
-  const green = new THREE.Color().setHex(PEPE_GREEN).convertSRGBToLinear(); // as merge() in scene/ornaments.ts
+  const green = new THREE.Color(PEPE_GREEN); // one sRGB -> linear conversion, as merge() in scene/ornaments.ts
   it("has a fixed green face and buyer-coloured accessories at both LODs", () => {
     const [near, far] = kindGeometries(5);
     for (const g of [near, far]) {

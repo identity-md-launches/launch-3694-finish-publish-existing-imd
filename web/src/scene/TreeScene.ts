@@ -273,7 +273,7 @@ export class TreeScene {
       items.forEach((o, i) => {
         const r = this.slots!.slots[o.slot];
         p.set(r[3], r[4], r[5]); e.set(r[6], r[7], r[8]); q.setFromEuler(e); m.compose(p, q, one);
-        c.setHex(o.color).convertSRGBToLinear();
+        c.setHex(o.color); // sRGB -> linear once (ColorManagement), as the cards show it
         for (const im of pair) { im.setMatrixAt(i, m); im.setColorAt(i, c); }
       });
       for (const im of pair) { im.computeBoundingSphere(); im.userData.kind = kind; }
@@ -387,7 +387,7 @@ export class TreeScene {
     far.dispose();
     const im = new THREE.InstancedMesh(near, kindMaterial(kind, true), 1);
     im.setMatrixAt(0, new THREE.Matrix4());
-    im.setColorAt(0, new THREE.Color().setHex(color).convertSRGBToLinear());
+    im.setColorAt(0, new THREE.Color().setHex(color));
     im.position.set(r[3], r[4], r[5]); im.rotation.set(r[6], r[7], r[8]);
     im.scale.setScalar(1.25);
     im.raycast = () => {};

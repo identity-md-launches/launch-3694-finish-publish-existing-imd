@@ -236,9 +236,13 @@ progress.scan { width: 100%; height: 6px; accent-color: var(--gold); }
   /* short screens: one "View" toggle; the views and Reset open as a menu above it */
   .views-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
   .views:not(.menu-open) .view-list { display: none; }
+  /* the open menu sits above the fixture banner and toasts, and never taller than the room between
+     the header and the toggle (--views-room, measured in App.tsx): the rest scrolls inside it */
+  .views.menu-open { z-index: 4; }
   .views.menu-open .view-list { display: flex; flex-direction: column; gap: 4px; position: absolute; left: 0; bottom: calc(100% + 4px); padding: 4px; min-width: 120px;
+    max-height: var(--views-room, 150px); overflow-y: auto; overscroll-behavior: contain;
     border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
-  .views.menu-open .view-list .view { min-height: 40px; text-align: left; }
+  .views.menu-open .view-list .view { min-height: 40px; flex-shrink: 0; text-align: left; }
   .top { padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: 6px; }
   .fixture, .scene-msg, .toast, .pick-bar { top: calc(var(--top-h, 50px) + 4px); }
   .fixture, .scene-msg, .toast { left: max(8px, env(safe-area-inset-left)); right: auto; max-width: min(420px, calc(100% - 16px)); }

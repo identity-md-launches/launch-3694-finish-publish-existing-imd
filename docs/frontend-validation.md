@@ -377,3 +377,44 @@ Better Interface review of the changed areas:
 - Writing: states are named plainly ("Checking eligibility", "Couldn’t verify eligibility").
 - Typography and colours: unchanged tokens.
 - UI: no split is quoted before eligibility resolves.
+
+## Revision 5 (review findings, December 2026)
+
+Each finding was reproduced before it was fixed. `web/tests/revision5.test.ts` was run against the previous source (referrals.ts, ornaments.ts and TreeScene.ts restored from HEAD): 6 of its 8 tests failed. Its other 2 tests are baseline checks, an sRGB round trip and reading an old-format cache entry. With the fix, all 8 pass. Economics, contracts, prices, slots and wishes are unchanged. No transaction was signed or mined.
+
+Findings and fixes:
+- **Same-height reorg (1f13910…)**: reproduced. Before the fix, `request(H, B)` after verifying `(H, A)` made no RPC call, and the total stayed at 250 wei.
+  - Fix in `web/src/referrals.ts`: `EarningsTracker.request` replaces its target whenever the height or the hash changes, at any height. The loop runs until the settled request is the wanted one. The tracker records `verifiedHash`.
+  - `scanReferralLogs` treats a checkpoint at the target height whose hash differs from the requested hash as a reorg. It rewinds `REORG_WINDOW` below the lower of the checkpoint and the target.
+  - After the last range, it re-reads the target's canonical hash with `eth_getBlockByNumber` before it saves or returns a verified result. A mismatch, or no provider answering, raises `ScanError`. The total is not called verified, and the last verified total stays on screen labelled stale.
+  - Mock test: a kind-1 purchase at 12288195, price 1000 wei, hash 0xaa…. The total verifies at 250 wei. Then the hash becomes 0xbb… with no logs: the tracker rescans and verifies 0 wei, count 0, at hash 0xbb….
+  - Mock test: a fresh scan for hash A where the canonical hash is B now fails, with nothing stored as verified.
+- **Incremental failure erases the persisted total (b00252a…)**: reproduced. Before the fix, a new tracker had `verified=null`.
+  - Fix: the cache entry has a separate `verified` field `{block, hash, logs}`. Every save carries it forward, and only a completed, re-checked scan replaces it. Intermediate ranges update only the resumable `scannedTo` progress, with `hash: null`.
+  - The tracker restores the last verified total from that field. It reads older entries, which kept it only as a hashed checkpoint.
+  - The Refer panel labels a restored total "Last verified at block N; not yet re-checked against the current chain." While a scan runs, the label is "Last verified at block N. Reading…". After a failure, the label is "Stale: last verified at block N" with Retry.
+  - Mock test: the exact scenario from the finding. A 1,000-block provider verifies 250 wei at 12288285. Two ranges complete, then every request returns HTTP 502. The cache then holds `scannedTo=12290285, hash=null, verified.block=12288285`. A new tracker shows 250 wei at 12288285. Its scan resumes at 12290286 − 64 and verifies at 12292185.
+- **Landscape View menu above the screen (105b559…)**: the cause matched the CSS: the menu was absolutely positioned above the toggle, with no height limit and the same z-index as other overlays. The broken state was not re-measured in a browser before the fix.
+  - Fix in `web/src/styles.css` (landscape block) and `web/src/App.tsx` (`sizeViewsMenu()`): the open menu has `max-height: var(--views-room)`, with `overflow-y: auto` and `overscroll-behavior: contain`. `--views-room` is measured from the header bottom to the toggle. The menu sits at z-index 4, above the fixture banner and toasts. Rows do not shrink, and the toggle and its five options are unchanged.
+  - Browser check: `node web/tests/e2e/revision5.mjs`, Chromium 1255 headless shell, SwiftShader, `?fixture=100` and `?fixture=0`. Results: 14/14 PASS for 844x390 with the panel open (run with `CASES=2`). For 667x375 with the panel open and closed, every check printed PASS. That run then stopped with a timeout error on the next case, so it printed no total.
+  - At 667x375 with the panel open, the list spans y=65–258, the header ends at 56 and the dock starts at 323. At 844x390, the list spans y=65–273, the header ends at 56 and the dock starts at 338. In every case Front, Side, Rear, Close and Reset are each the element hit at their centre, and selecting each one works. The panel Close stays visible.
+  - Case 3 (844x390, `?fixture=0`) did not run, because of the time limit.
+  - The screenshots show no text glyphs, because this machine has no fonts.
+- **Double sRGB conversion (c52c76a…)**: reproduced. Three.js 0.181 has `ColorManagement` enabled, so `setHex` already converts sRGB to linear, and the extra `convertSRGBToLinear()` darkened #4f9a3a to #14520b.
+  - Fix: the second conversion is removed in `scene/ornaments.ts` (merge, both LODs) and `scene/TreeScene.ts` (confirmed instances and the preview).
+  - Tests compare against `new THREE.Color(hex)`. Pepe's fixed green reads back as #4f9a3a at both LODs.
+
+Commands run on this worker, after the last source change:
+- `npm run build` (web/): passed. `npx tsc -b`: exit 0.
+- `npx vitest run`: 11 files passed and 1 skipped; 131 tests passed and 2 skipped. The skipped file is the opt-in live test.
+- `LIVE_RPC=1 npx vitest run tests/live-rpc.test.ts`: 2 tests passed. These are real read-only `eth_getLogs` calls with the referral topic and address filter on the configured Sepolia providers, now including the canonical-hash recheck. This is live-read evidence. No transaction was involved.
+- `node web/tests/e2e/revision5.mjs`: see above. Chromium's missing system libraries came from `apt-get download` with a private list directory under /tmp, loaded through LD_LIBRARY_PATH, outside the repository.
+- Design probe `taste.mjs`: **did not complete**. Its render step timed out taking a screenshot (30 s limit) under SwiftShader software WebGL. No probe result is claimed for this revision.
+- GPU/device: none. Only SwiftShader software rendering was used. Physical phones, WebKit/Safari, real safe-area insets and on-screen keyboards are still untested.
+
+Better Interface review of the changed areas:
+- Accessibility: menu rows keep 40 px targets and their keyboard order. Escape still closes the menu and returns focus to the toggle.
+- Layout: menu height is measured, not assumed.
+- Writing: verified, last-verified and stale states name their block.
+- Typography and colours: tokens unchanged. Model colours now match the card colours.
+- UI: a stale or failed state never shows zero, and Retry stays available.
