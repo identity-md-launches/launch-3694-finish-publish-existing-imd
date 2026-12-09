@@ -72,11 +72,12 @@ describe("finding 1f13910: same-height reorgs", () => {
     const s = mem();
     const err = await scanReferralLogs({ ...opts(rpc, s), toBlock: H, toHash: A, signal: new AbortController().signal }).catch((e) => e);
     expect(err).toBeInstanceOf(ScanError);
-    expect(err.message).toMatch(/reorganisation/);
+    // revision 6: the provider is refused before its (empty) range is accepted, not only at the end
+    expect(err.message).toMatch(/another branch|reorganisation/);
     expect(w.getBlock).toContain(H);
-    const cp = loadCheckpoint(s, KEY)!;
-    expect(cp.hash).toBeNull(); // progress kept, nothing recorded as verified
-    expect(cp.verified ?? null).toBeNull();
+    const cp = loadCheckpoint(s, KEY); // revision 6: the off-branch range is not even kept as progress
+    expect(cp?.hash ?? null).toBeNull(); // nothing recorded as verified
+    expect(cp?.verified ?? null).toBeNull();
   });
   it("marks a tracker's old total as being re-checked, not verified, while the reorg rescan runs", async () => {
     const { w, rpc } = provider();

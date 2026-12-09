@@ -408,7 +408,7 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
           <h1>IMD Christmas Tree</h1>
         </div>
         <div className="top-actions">
-          <a className="btn btn-ghost guide-link" href="#guide" onClick={(e) => { e.preventDefault(); onGuide(); }}>How it works</a>
+          <a className="btn btn-ghost guide-link" href="#guide" onClick={(e) => { e.preventDefault(); onGuide(); }}>Guide</a>
           {FIXTURE ? <span className="pill fixture-pill">Fixture view</span> : <ConnectSheet wrongChain={wrongChain} chainName={rt.chain.name} onSwitch={doSwitch} switching={switching} />}
         </div>
       </header>

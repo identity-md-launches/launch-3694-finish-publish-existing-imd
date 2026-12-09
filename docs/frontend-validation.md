@@ -418,3 +418,43 @@ Better Interface review of the changed areas:
 - Writing: verified, last-verified and stale states name their block.
 - Typography and colours: tokens unchanged. Model colours now match the card colours.
 - UI: a stale or failed state never shows zero, and Retry stays available.
+
+## Revision 6 (review findings, December 2026)
+
+Both findings were reproduced before they were fixed. Against the previous source (referrals.ts, styles.css and App.tsx restored from HEAD), all 6 tests in `web/tests/revision6.test.ts` failed. With the fix, all 6 pass. Economics, contracts, prices, slots and wishes are unchanged. No transaction was signed or mined, and every RPC in these tests is mocked unless stated otherwise.
+
+- **Archive fallback verifies an orphaned credit (d0dead1…)**: reproduced exactly as reported. PublicNode answers `eth_getBlockByNumber` but refuses `eth_getLogs` with code 4444, and ethpandaops serves logs.
+  - Before: verify A, at 250 wei. Then PublicNode moves to hash B with no purchases, while ethpandaops stays on A. Requesting (12288195, B) ended with status `ok`, hash B and 250 wei.
+  - Cause: the target hash was checked through the first provider that answered, not through the provider whose logs were used.
+  - Fix in `web/src/referrals.ts` (`scanReferralLogs`): a range from a provider is accepted only when that provider's own `eth_getBlockByNumber(target)` equals the requested hash. This applies to empty ranges too. The check runs once per provider per scan, before its first range is accepted. A provider that is on another branch, behind the target, or unable to answer is skipped for the rest of the scan.
+  - Any returned log at the target height must carry the requested `blockHash`.
+  - Before the result is promoted to verified, every contributing provider is asked again. Any mismatch or failure to answer raises `ScanError`. The last verified total then stays on screen, labelled stale, with Retry.
+  - Resuming from a hashed checkpoint checks the checkpoint's ancestry through a provider that is on the target branch.
+  - Tests (mocks): the forward case keeps 250 wei at A as stale with an "another branch" error. After the fallback moves to B, Retry makes new RPC calls and verifies 0 wei at B.
+  - The reverse case: a fresh tracker at B, with an empty range on the A fallback, shows no total (unavailable), not 0. Once the fallback serves B, it verifies 250 wei.
+  - Two more tests: a log whose `blockHash` at the target differs is rejected; a fallback that reorgs between its first check and the final recheck is not verified, and nothing is stored as verified.
+  - One `revision5.test.ts` assertion changed: the wrong-branch provider is now refused before its range is accepted, so the error names "another branch" and no progress is stored. It still checks that nothing is verified.
+- **Phone header clips the site name (8f7dbb6…)**: reproduced. The header markup was rendered with the previous built stylesheet in Chromium 1255 headless shell, with Roboto loaded from /tmp through fontconfig.
+  - Before: the 17 px h1 needed 186 px but had a `clientWidth` of 129 px at 390 and 99 px at 360, and it was ellipsized. The reviewer reported 130 and 100.
+  - Fix in `web/src/styles.css` (phone rule): the heading uses `white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15`, and `.top-actions` does not shrink. In `web/src/App.tsx`, the header link reads "Guide"; the guide page keeps its own "How it works" heading.
+  - After (`node web/tests/e2e/revision6-header.mjs`, 6/6 PASS): no clipping. The name takes 2 lines at 360 and 390 and 3 lines at 320 (header 79 px). It takes 1 line at 667x375, 844x390 and 1440.
+  - Guide and Connect are whole, do not overlap the name, and nothing overflows horizontally. Phone overlays are already positioned from the measured `--top-h`.
+  - Limitation: this script renders the header markup with the built CSS, not the full app with its WebGL scene. The full app takes minutes per load under SwiftShader here.
+
+Commands run on this worker after the last source change:
+- `npm run build` (web/): passed, and the export was copied to `dist/`. `npx tsc -b`: exit 0.
+- `npx vitest run`: 12 files passed and 1 skipped; 137 tests passed and 2 skipped. The skipped file is the opt-in live test.
+- `LIVE_RPC=1 npx vitest run tests/live-rpc.test.ts`: 2/2 passed. These are real read-only `eth_getLogs` calls with the referral topic and address filters on the configured Sepolia providers. This is live-read evidence, not a mined transaction.
+- `node web/tests/e2e/revision6-header.mjs`: 6/6 PASS (Chromium libraries and Roboto loaded from /tmp, outside the repository).
+- Design probe `taste.mjs` (with `IMD_PLAYWRIGHT` pointing at web/node_modules/playwright): **did not complete**. Its render step timed out taking the screenshot (30 s) under SwiftShader software WebGL, as in revision 5. No probe result is claimed.
+- Not re-run in this revision: `tests/e2e/run.mjs`, `revision4.mjs`, `revision5.mjs`, `review-fixture.mjs`, `scene-fixes.mjs`. Those areas did not change.
+- GPU/device: none. Only SwiftShader software rendering was used. Physical phones, WebKit/Safari, real safe-area insets and on-screen keyboards are still untested.
+- Publication: not done by this worker. The IMD plane pins the committed `dist/` after submission, so the hosted bundle, CID and CSP were not checked in this revision.
+
+Better Interface review of the changed areas:
+- Accessibility: the link text "Guide" is its accessible name. Targets stay at 44 px, and the focus order is unchanged.
+- Layout: the measurements above.
+- Writing: scan errors name the provider and the reason ("is on another branch at block N", "has not reached block N").
+- Typography: same tokens; the phone heading wraps at line height 1.15.
+- Colours: unchanged.
+- UI: a total that cannot be verified is never shown as 0 or as current; Retry stays available.

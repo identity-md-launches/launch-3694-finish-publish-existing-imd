@@ -173,16 +173,42 @@ export async function scanReferralLogs(o: ScanOptions): Promise<{ logs: CachedLo
   const contract = o.contract.toLowerCase(), refTopic = topicOf(o.referrer);
   const logs = new Map<string, CachedLog>();
   const toHash = o.toHash.toLowerCase();
-  /** The canonical hash of block n from the first provider that answers, or null when none does. */
-  const canonical = async (n: bigint): Promise<string | null> => {
-    for (const p of providers) {
+  /** Block n's hash on one provider: a hash, null when it has no such block, or throws after retries. */
+  const hashOn = async (p: Provider, n: bigint): Promise<string | null> => {
+    for (let tries = 1; ; tries++) {
       try {
         const b = await call(rpc, p.url, "eth_getBlockByNumber", [hex(n), false], o.signal, timeoutMs) as { hash?: string } | null;
-        if (b?.hash) return b.hash.toLowerCase();
-      } catch (e) { if (o.signal.aborted) throw abortError(); void e; }
+        return b?.hash ? b.hash.toLowerCase() : null;
+      } catch (e) {
+        if (o.signal.aborted) throw abortError();
+        if (tries >= attempts) throw e;
+        await sleep(Math.min(8000, 500 * 2 ** (tries - 1)) * (classify(e).kind === "rate" ? 2 : 1), o.signal);
+      }
     }
-    return null;
   };
+  /**
+   * Whether a provider is on the requested branch: its own hash at the target must be toHash. Logs
+   * are only accepted from a provider that passed this (a provider on another branch, or one that
+   * has not reached the target, can serve logs from an orphaned block), checked once per scan and
+   * re-checked for every contributing provider before the scan is promoted to verified.
+   */
+  const onBranch = new Map<Provider, string | true>();
+  const confirm = async (p: Provider): Promise<string | true> => {
+    let r = onBranch.get(p);
+    if (r === undefined) {
+      try {
+        const h = await hashOn(p, o.toBlock);
+        r = h === toHash ? true : h == null ? `has not reached block ${o.toBlock.toLocaleString("en-US")}` : `is on another branch at block ${o.toBlock.toLocaleString("en-US")}`;
+      } catch (e) {
+        if (o.signal.aborted) throw abortError();
+        r = `block ${o.toBlock.toLocaleString("en-US")} not readable (${(e as Error)?.message?.split("\n")[0] ?? String(e)})`;
+      }
+      onBranch.set(p, r);
+    }
+    return r;
+  };
+  /** Providers whose logs this scan used; each must still be on the target branch at the end. */
+  const contributors = new Set<Provider>();
   let cp = loadCheckpoint(o.store, o.key);
   let verified = lastVerified(cp);
   let start = deploy;
@@ -191,10 +217,16 @@ export async function scanReferralLogs(o: ScanOptions): Promise<{ logs: CachedLo
     const at = BigInt(cp.scannedTo);
     let sameChain = false;
     if (cp.hash) {
-      // the checkpoint's block must still be canonical (and, at the requested height, be the
-      // requested block), otherwise rewind and read that window again
-      const now = await canonical(at);
-      sameChain = now === cp.hash.toLowerCase() && (at !== o.toBlock || now === toHash);
+      // the checkpoint's block must be an ancestor of (or be) the requested block, as seen by a
+      // provider that is itself on the requested branch; otherwise rewind and read that window again
+      for (const p of providers) {
+        if (await confirm(p) !== true) continue;
+        let now: string | null;
+        try { now = at === o.toBlock ? toHash : await hashOn(p, at); } catch { if (o.signal.aborted) throw abortError(); continue; }
+        sameChain = now === cp.hash.toLowerCase();
+        if (sameChain) contributors.add(p);
+        break;
+      }
     }
     if (sameChain && at >= o.toBlock) return { logs: [...logs.values()], block: at, hash: cp.hash!.toLowerCase() };
     // a reorg (or a lower requested head) rewinds below the lower of the checkpoint and the target
@@ -216,6 +248,8 @@ export async function scanReferralLogs(o: ScanOptions): Promise<{ logs: CachedLo
     for (let k = 0; k < providers.length && !done; k++) {
       const pi = (preferred + k) % providers.length, p = providers[pi];
       if (cursor < p.prunedBelow) { failures.push(`${p.host}: history pruned`); continue; }
+      const off = onBranch.get(p);
+      if (off !== undefined && off !== true) { failures.push(`${p.host}: ${off}`); continue; }
       let tries = 0;
       while (!done) {
         const end = cursor + p.maxRange - 1n > o.toBlock ? o.toBlock : cursor + p.maxRange - 1n;
@@ -228,6 +262,11 @@ export async function scanReferralLogs(o: ScanOptions): Promise<{ logs: CachedLo
             if (l.address?.toLowerCase() !== contract || l.topics?.[0]?.toLowerCase() !== ORNAMENT_BOUGHT_TOPIC || l.topics?.[3]?.toLowerCase() !== refTopic || n < cursor || n > end)
               throw new RpcError("The provider returned a log outside the requested filter.", 200);
           }
+          // accept the range (even an empty one) only from a provider on the requested branch
+          const branch = (res as RpcLog[]).some((l) => BigInt(l.blockNumber) === o.toBlock && !l.removed && l.blockHash && l.blockHash.toLowerCase() !== toHash)
+            ? `returned a log from another branch at block ${o.toBlock.toLocaleString("en-US")}` : await confirm(p);
+          if (branch !== true) { onBranch.set(p, branch); failures.push(`${p.host}: ${branch}`); break; }
+          contributors.add(p);
           done = { end, got: res as RpcLog[] };
           preferred = pi;
         } catch (e) {
@@ -262,13 +301,20 @@ export async function scanReferralLogs(o: ScanOptions): Promise<{ logs: CachedLo
     o.onProgress?.({ from: deploy, to: o.toBlock, cursor });
   }
   if (o.signal.aborted) throw abortError();
-  // Before calling the result verified, the target block must still be the canonical one: a reorg
-  // during the read (or a stale requested hash) leaves it unverified and the next scan rewinds.
+  // Before calling the result verified, every provider whose logs were used must still have the
+  // requested block at the target height: a reorg during the read (on any contributing provider)
+  // leaves the scan unverified, the last verified total stands as stale, and the next scan rewinds.
   const progress = { from: deploy, to: o.toBlock, cursor };
-  let now = await canonical(o.toBlock);
-  if (now == null) { await sleep(1000, o.signal); now = await canonical(o.toBlock); }
-  if (now == null) throw new ScanError(`Block ${o.toBlock.toLocaleString("en-US")} could not be re-checked as canonical on any provider, so the total is not marked verified.`, progress);
-  if (now !== toHash) throw new ScanError(`Block ${o.toBlock.toLocaleString("en-US")} was replaced by a chain reorganisation while reading; the total is not marked verified.`, progress);
+  const at = o.toBlock.toLocaleString("en-US");
+  if (contributors.size === 0) throw new ScanError(`No provider on the requested branch at block ${at} supplied the logs, so the total is not marked verified.`, progress);
+  for (const p of contributors) {
+    let now: string | null;
+    try { now = await hashOn(p, o.toBlock); } catch (e) {
+      if (o.signal.aborted) throw abortError();
+      throw new ScanError(`Block ${at} could not be re-checked on ${p.host}, which supplied logs, so the total is not marked verified.`, progress);
+    }
+    if (now !== toHash) throw new ScanError(`Block ${at} was replaced by a chain reorganisation on ${p.host} while reading; the total is not marked verified.`, progress);
+  }
   verified = { block: o.toBlock.toString(), hash: toHash, logs: [...logs.values()] };
   save(o.toBlock, toHash);
   return { logs: [...logs.values()], block: o.toBlock, hash: toHash };
