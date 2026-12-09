@@ -40,15 +40,16 @@ Spacing steps 4 / 6 / 8 / 10 / 12 / 16 px; panel padding 16, sheet padding 8 top
 ## Components
 
 - **Header** (`.top`): brand, "How it works" link to `#guide`, wallet connect (`ConnectSheet`), over a fade to transparent; safe-area padding.
-- **Camera bar** (`.views`): Front, Side, Rear, Close, Reset; 44 px buttons, gold when pressed. Desktop bottom left above the strip; phone top right under the header.
-- **Panel / bottom sheet** (`.panel`): title (`h2`, focus target on open) and a 44 px close button; visitor tabs (Hang, Find, Free wish, Refer, Account); content; a separate "Public data and tools" row (Rules & data, Export, Owner or Judge tools when the wallet holds that role, Guide); licence footer.
-- **Ornament cards** (`.kind-grid` / `.kind`): radio inputs drawn as 4-column thumbnail cards with an SVG of the model in the chosen colour, the name and price; gold ring when selected; focus ring via `:has(input:focus-visible)`.
+- **Camera bar** (`.views`): Front, Side, Rear, Close, Reset; 44 px buttons, gold when pressed. Desktop bottom left above the strip; phone top right under the header. On short landscape screens (667×375, 844×390), the bar is one "View: <current> ▴" toggle (`.views-toggle`, `aria-expanded`). The five buttons open as a column menu above it (`.view-list`, 40 px rows), which closes on a choice, Escape or an outside tap.
+- **Panel / bottom sheet** (`.panel`): a sticky head (`.panel-head`: `position: sticky; top: calc(-1 * var(--panel-pad))`, surface background, 1 px `--line` rule below; `--panel-pad` is 16 px wide, 8 px phone, 12 px landscape) with the title (`h2`, focus target on open) and a 44 px close button, so both stay in view while the contents scroll; visitor tabs (Hang, Find, Free wish, Refer, Account); content; a separate "Public data and tools" row (Rules & data, Export, Owner or Judge tools when the wallet holds that role, Guide); licence footer.
+- **Ornament cards** (`.kind-grid` / `.kind`): radio inputs drawn as 4-column thumbnail cards with an SVG of the model in the chosen colour, the name and price. Pepe (kind 5) always has a frog-green face (`PEPE_GREEN` `#4f9a3a`), and the chosen colour goes to his beret and bow tie, matching the 3D model at both LODs and the colour legend "Accent colour (hat and bow tie)"; gold ring when selected; focus ring via `:has(input:focus-visible)`.
 - **Colour swatches** (`.swatches` / `.sw`): 44 px radio circles with hidden names, plus a custom colour input.
 - **Branch row** (`.branch`): "Choose a branch on the tree" starts picking (gold markers on free slots, `.pick-bar` with Cancel); once chosen: slot link, status, Change and Clear.
 - **Referrer line** (`.ref-line`): the incoming `?ref=` address and its eligibility in plain words (ok green, warn amber), with Remove.
 - **Advanced** (`details.advanced`): manual slot number and referrer address entry, closed by default.
 - **Summary** (`.summary`): ornament, colour, branch, wish, referrer, price plus gas in Sepolia test ETH, the gift-pool share; the reason line; the full-width primary button ("Sales closed" in this release).
 - **Gift strip** (`.strip` in `.dock`): gift pool now (`treasury()`), ornaments of 10,000, wishes, round status pill; loading, error with Retry, and stale (amber border, block and Refresh) states. Pool label changes to "Left in gift pool" after settlement and "Gift pool, refunding" during refunds.
+- **Referral credits** (Refer tab): "Referral credits, lifetime" and "Claimable now" are separate rows. The status line (`role="status"`) reads "Verified at confirmed block N", or "Reading purchase logs to block N: P%" with a 6 px gold `progress.scan` bar, or, in amber, "Stale: last verified at block N" / "Unavailable: no verified total yet" with the cause and a Retry link. A failure never shows 0. Copy and Share do not depend on this read.
 - **Dock** (`.dock`): the strip, and while the panel is closed the open buttons ("Hang an ornament" or "Continue: slot N", plus the last section).
 - **Cards** (`.card`): selected ornament, ambiguous-tap choices, transaction status (emerald or red left rule).
 - **Guide** (`.guide`): sticky header with Back to the tree, a 68ch column, contents links, kind list, split bar and table, pending terms list.
@@ -57,7 +58,7 @@ Spacing steps 4 / 6 / 8 / 10 / 12 / 16 px; panel padding 16, sheet padding 8 top
 
 - **Wide (> 760 px)**: panel docked right (400 px, top 68 px), open by default and closable; dock and strip run along the bottom left of it; the camera frames the tree in the area left of the panel and above the strip.
 - **Phone (≤ 760 px)**: opens with the tree visible and the sheet collapsed; the dock (strip plus open buttons) sits at the bottom with safe-area padding. The sheet rises to at most 72 dvh with a handle, closes with × or Escape, hides the dock while open, and collapses while a branch is being chosen (it reopens after the pick). Inputs are 16 px; all controls are at least 44 px.
-- **Landscape phone (≥ 561 px wide, ≤ 500 px tall)**: a compact 360 px side panel instead of a sheet, so the tree stays visible.
+- **Landscape phone (≥ 561 px wide, ≤ 500 px tall)**: a compact 340 px side panel instead of a sheet, so the tree stays visible (311 px of tree at 667 wide). The dock ends 16 px left of it, and the camera controls collapse into the View menu.
 - **Camera**: `setObstructions(header, panel, bottomInset)` and `refit()` re-frame the tree after any panel, sheet, dock, viewport, orientation or visual-viewport (keyboard) change; drag to orbit, pinch or scroll to zoom.
 - **Motion**: `prefers-reduced-motion` stops auto-rotate, snow, camera flights and frog animation (still poses) and removes CSS transitions.
 
@@ -71,8 +72,8 @@ Kind, colour, wish, free wish, chosen slot and referrer live at the app root and
 - Camera bar (`.views`):
   - Desktop and landscape phones: `bottom: calc(var(--dock-top) + 8px)`, so a wrapping strip, Retry or the open-controls row pushes it up.
   - Portrait phones: top right at `calc(var(--top-h) + 4px)`.
-  - Landscape with the side panel open: the bar wraps within the space left of the panel.
-- Landscape phones (`min-width: 561px and max-height: 500px`, `LANDSCAPE` in App.tsx): the panel is a 360 px side panel anchored right, below the header, inside both side safe areas, with no max-height. The dock stays visible left of it. Scene framing treats the panel as a side panel.
+  - Landscape: a single View toggle with a menu above it (finish release; the wrapping bar is gone).
+- Landscape phones (`min-width: 561px and max-height: 500px`, `LANDSCAPE` in App.tsx): the panel is a 340 px side panel anchored right (finish release; was 360 px), below the header, inside both side safe areas, with no max-height. The dock stays visible left of it. Scene framing treats the panel as a side panel.
 - Panel edge: one 1 px ring drawn by the box-shadow, using `--line`, plus a drop shadow. No border.
 - Branch selection: the pick bar (`role="group"`) holds a status line plus "Type a slot" and "Cancel" (44 px). Only unsold slots are candidates. When all 10,000 are sold, branch selection is disabled and labelled.
 - Close-up: a focused slot is framed so the preview ornament is at least 48 CSS px (`FOCUS_MIN_PX`) in the free area. It is framed again when that area changes. Reset returns to the whole tree.

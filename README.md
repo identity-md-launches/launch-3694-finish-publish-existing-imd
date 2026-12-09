@@ -12,6 +12,14 @@ proxy or owner withdrawal.
 
 The interactive site is in `web/` (Vite, React, TypeScript, three.js, wagmi). Its committed static export is `dist/` at the repository root; the host serves it as is and does not rebuild. Asset URLs are relative (`base: "./"`), so it works under a gateway subpath or an ENS name. The public guide is at `#guide` (for example `https://imd-christmas-tree-hang-an-13a0.imd.site/#guide`) and needs no wallet or RPC. Requires Node.js 24 and npm.
 
+### Finish release (job bd295d3f)
+
+- **Referral earnings:** read from `OrnamentBought` logs by `web/src/referrals.ts`. Ranges follow each public provider's limits (Sentio 1,000 blocks; PublicNode pruned history) with adaptive splitting, fallback, bounded retries, timeouts and a per-wallet cache that is checked for reorgs.
+- **UI:** sticky panel header, a View menu for the camera on short landscape screens, and Pepe with a green face and colour-matched accessories.
+- **Live check:** `cd web && LIVE_RPC=1 npx vitest run tests/live-rpc.test.ts` makes real read-only `eth_getLogs` calls to the configured RPCs.
+
+Results, test counts and limitations: [docs/frontend-validation.md](docs/frontend-validation.md). The browser suites and the design probe could not run on the build machine.
+
 ```sh
 cd web
 npm ci                     # install exact versions from package-lock.json

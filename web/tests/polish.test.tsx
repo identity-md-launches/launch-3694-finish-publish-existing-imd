@@ -123,10 +123,11 @@ describe("ornament models", () => {
     }
     expect(sizes.size).toBe(7);
   });
-  it("gives the Pepe face eye whites, pupils and lips (fixed accents) on a skin-coloured head", () => {
+  it("gives Pepe a fixed green face with eye whites, pupils and lips, and the buyer's colour only on accessories", () => {
+    // superseded rule (finish release): the face no longer takes the buyer's colour; see tests/finish.test.tsx
     const g = buildKind(5, 16), acc = g.attributes.accent.array as Float32Array;
     const fixedShare = acc.reduce((n, a) => n + a, 0) / acc.length;
-    expect(fixedShare).toBeGreaterThan(0.15); expect(fixedShare).toBeLessThan(0.75);
+    expect(fixedShare).toBeGreaterThan(0.6); expect(fixedShare).toBeLessThan(0.97);
     g.computeBoundingBox(); expect(g.boundingBox!.max.z).toBeGreaterThan(0.025); // features stand out of the face (+Z faces outward)
   });
   it("ties the gift with gold ribbons and strings five glowing bulbs on a wire", () => {

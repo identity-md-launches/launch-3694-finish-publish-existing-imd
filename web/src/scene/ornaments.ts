@@ -10,6 +10,8 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 export const S = 0.028;
 
 const GOLD = 0xe9b949, WHITE = 0xf7f4ea, INK = 0x101410, LIP = 0x8a3a2c, WIRE = 0x1d3b25, SILVER = 0xc9ccc4;
+/** Pepe's face is always frog green; the buyer's colour goes to his beret and bow tie. */
+export const PEPE_GREEN = 0x4f9a3a;
 
 type Part = { g: THREE.BufferGeometry; accent: number | null };
 const own = (g: THREE.BufferGeometry): Part => ({ g, accent: null });
@@ -99,16 +101,22 @@ export function buildKind(kind: number, q: number): THREE.BufferGeometry {
       parts.push(fixed(at(new THREE.SphereGeometry(S * 0.14, 8, 6), 0, w / 2 + S * 0.08, 0), GOLD));
       return merge(parts);
     }
-    case 5: { // Frog face: broad squashed head, two big round eyes with light lids, a wide smile on the face
+    case 5: { // Pepe: a green frog face (fixed colour) with big round eyes, lids and a wide smile; the buyer's colour
+      // goes to the accessories only, a beret on the crown and a bow tie under the chin, at both detail levels
       const HX = 1.25, HY = 0.88, HZ = 0.95; // head ellipsoid radii, in S
       const faceZ = (x: number, y: number) => HZ * Math.sqrt(Math.max(0, 1 - (x / HX) ** 2 - (y / HY) ** 2)); // front surface depth
-      const parts: Part[] = [own(at(new THREE.SphereGeometry(S, q + 4, Math.max(6, q - 2)), 0, 0, 0, 0, 0, 0, HX, HY, HZ))];
+      const parts: Part[] = [fixed(at(new THREE.SphereGeometry(S, q + 4, Math.max(6, q - 2)), 0, 0, 0, 0, 0, 0, HX, HY, HZ), PEPE_GREEN)];
+      // beret: a flattened dome set back on the crown, clear of the eyes
+      parts.push(own(at(new THREE.SphereGeometry(S * 0.62, q, Math.max(4, q / 2)), 0, S * 0.8, -S * 0.22, -0.25, 0, 0.12, 1.15, 0.38, 1)));
+      // bow tie: two flat wedges pointing at a knot, in front of the chin
+      for (const side of [-1, 1]) parts.push(own(at(new THREE.ConeGeometry(S * 0.2, S * 0.42, Math.max(4, q / 2)), side * S * 0.24, -S * 0.86, S * 0.5, 0, 0, side * Math.PI / 2, 1, 1, 0.55)));
+      parts.push(own(at(new THREE.SphereGeometry(S * 0.11, Math.max(6, q / 2), 4), 0, -S * 0.86, S * 0.52)));
       for (const side of [-1, 1]) {
         // eyes sit forward of the brow so their whites and pupils face outward, with a lid over the top third only
         const ex = side * S * 0.48, ey = S * 0.42, ez = S * 0.7;
         parts.push(fixed(at(new THREE.SphereGeometry(S * 0.4, q, Math.max(6, q - 4)), ex, ey, ez, 0, 0, 0, 1, 0.95, 0.8), WHITE));
         parts.push(fixed(at(new THREE.SphereGeometry(S * 0.17, Math.max(6, q - 6), 6), ex + side * S * 0.04, ey - S * 0.04, ez + S * 0.27), INK));
-        parts.push(own(at(new THREE.SphereGeometry(S * 0.44, q, 6, 0, Math.PI * 2, 0, Math.PI * 0.42), ex, ey + S * 0.04, ez - S * 0.04, -0.3, 0, side * 0.1, 1, 0.9, 0.85)));
+        parts.push(fixed(at(new THREE.SphereGeometry(S * 0.44, q, 6, 0, Math.PI * 2, 0, Math.PI * 0.42), ex, ey + S * 0.04, ez - S * 0.04, -0.3, 0, side * 0.1, 1, 0.9, 0.85), PEPE_GREEN));
         if (!lo) parts.push(fixed(at(new THREE.SphereGeometry(S * 0.05, 5, 4), side * S * 0.13, S * 0.02, S * faceZ(0.13, 0.02)), INK)); // nostril
       }
       // lips: a tube that follows the face surface just in front of it, from cheek to cheek

@@ -2,14 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAccount, useWalletClient } from "wagmi";
 import { parseEther, type Address, type PublicClient } from "viem";
 import { KINDS, MODEL_CREDIT, MODEL_LOD_URLS, NOTICES_URL, REFRESH_MS, SLOT_FILE_URL, type Runtime } from "./config";
-import { BlockChangedError, checkReferrer, makePublicClient, readAccount, readReferralEarnings, readTree, readWishes, sendTx, switchToChain, watchTx, type AccountState, type Eip1193, type Ornament, type RefCheck, type TreeState, type TxPhase, type TxRequest, type WatchedTx } from "./chain";
+import { BlockChangedError, checkReferrer, makePublicClient, readAccount, readTree, readWishes, sendTx, switchToChain, watchTx, type AccountState, type Eip1193, type Ornament, type RefCheck, type TreeState, type TxPhase, type TxRequest, type WatchedTx } from "./chain";
 import { colorToHex, explainError, formatDuration, formatEth, formatUtc, hexToColor, sha256Hex, short, utf8Bytes, validAddress, ZERO, ZERO32 } from "./lib";
 import { TreeScene, type ViewName } from "./scene/TreeScene";
 import { fixtureOrnaments, loadSlots, parseSlot, type LoadedSlots } from "./scene/slots";
 import { canDispatch, RELEASE_CLOSED, RELEASE_CLOSED_BUY_NOTE, RELEASE_CLOSED_NOTE, refundAmounts } from "./release";
 import { ConnectSheet } from "./wallet/ConnectSheet";
 import { GiftStrip } from "./ui/GiftStrip";
+import { SerialRead } from "./serial";
 import { OrnamentIcon } from "./ui/OrnamentIcon";
+import { cacheKey, EarningsTracker, localStore, type EarningsState } from "./referrals";
 import { loadDraft, referralLink, saveDraft, syncRefInUrl, type Draft } from "./ui/draft";
 
 type Tab = "hang" | "find" | "wish" | "refer" | "account" | "rules" | "setup" | "export";
@@ -204,47 +206,43 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
   };
   useEffect(() => { scene.current?.setPickEmpty(picking); }, [picking]);
 
+  const [viewsOpen, setViewsOpen] = useState(false);
   // Escape: cancel branch selection first, else close the phone sheet
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (viewsOpen) { setViewsOpen(false); document.querySelector<HTMLElement>("[data-testid=views-toggle]")?.focus(); return; }
       if (pickingRef.current) { finishRef.current(); return; }
-      if (open && narrow) closePanel();
+      // the sheet on phones and the side panel elsewhere both close with Escape; focus returns to Open
+      if (open) closePanel();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [open, narrow, closePanel]);
-
-  // One public read in flight at a time: a slow provider's read is never abandoned for a newer one.
-  // A timer tick while it runs is skipped; an explicit request (after a transaction) runs right after it.
-  const publicInFlight = useRef(false);
-  const publicQueued = useRef(false);
-  const publicGen = useRef(0);
-  const refresh = useCallback(async (again = false): Promise<void> => {
-    if (FIXTURE) { setTree(fixtureTree(fixtureCount!)); setLastOk(Date.now()); return; }
-    if (publicInFlight.current) { if (again) publicQueued.current = true; return; }
-    publicInFlight.current = true;
-    const gen = publicGen.current;
-    try {
-      const t = await readTree(client, rt);
-      if (gen !== publicGen.current) return;
-      setTree(t); setPublicError(null); setLastOk(Date.now());
-    } catch (e) { if (gen === publicGen.current) setPublicError(explainError(e)); }
-    finally {
-      if (gen === publicGen.current) {
-        publicInFlight.current = false;
-        if (publicQueued.current) { publicQueued.current = false; void refreshLatest.current(); }
-      }
-    }
-  }, [client, rt]);
-
-  const refreshLatest = useRef(refresh);
-  refreshLatest.current = refresh;
+  }, [open, closePanel, viewsOpen]);
+  // the compact camera menu closes on a tap anywhere else
   useEffect(() => {
-    void refresh();
-    const id = setInterval(() => void refresh(), REFRESH_MS);
-    return () => { clearInterval(id); publicGen.current++; publicInFlight.current = false; publicQueued.current = false; };
-  }, [refresh]);
+    if (!viewsOpen) return;
+    const away = (e: PointerEvent) => { if (!(e.target as Element)?.closest?.(".views")) setViewsOpen(false); };
+    addEventListener("pointerdown", away);
+    return () => removeEventListener("pointerdown", away);
+  }, [viewsOpen]);
+
+  // One public read in flight at a time (SerialRead): a read slower than REFRESH_MS is never
+  // abandoned; the tick during it is skipped and the result is shown when it lands.
+  const refreshLatest = useRef<(again?: boolean) => Promise<void>>(async () => {});
+  const refresh = useCallback((again = false): Promise<void> => refreshLatest.current(again), []);
+  useEffect(() => {
+    if (FIXTURE) {
+      refreshLatest.current = async () => { setTree(fixtureTree(fixtureCount!)); setLastOk(Date.now()); };
+      void refreshLatest.current();
+      return;
+    }
+    const reader = new SerialRead(() => readTree(client, rt), (t) => { setTree(t); setPublicError(null); setLastOk(Date.now()); }, (e) => setPublicError(explainError(e)));
+    refreshLatest.current = (again = false) => reader.run(again);
+    void reader.run();
+    const id = setInterval(() => void reader.run(), REFRESH_MS);
+    return () => { clearInterval(id); reader.stop(); };
+  }, [client, rt]);
   // the wallet-only read, at the confirmed public block; its failure never marks the gift strip stale
   useEffect(() => {
     setAccountError(null);
@@ -407,9 +405,15 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
           {FIXTURE ? <span className="pill fixture-pill">Fixture view</span> : <ConnectSheet wrongChain={wrongChain} chainName={rt.chain.name} onSwitch={doSwitch} switching={switching} />}
         </div>
       </header>
-      <div className="views" role="group" aria-label="Camera view">
-        {VIEWS.map(([id, label]) => <button key={id} className={view === id ? "view on" : "view"} aria-pressed={view === id} onClick={() => pickView(id)}>{label}</button>)}
-        <button className="view" onClick={() => { pickView("front", false); scene.current?.refit(); }} aria-label="Reset view">Reset</button>
+      <div className={viewsOpen ? "views menu-open" : "views"} role="group" aria-label="Camera view" data-testid="views">
+        {/* phones held sideways show only this toggle; the four views and Reset open above it */}
+        <button className="view views-toggle" aria-expanded={viewsOpen} aria-controls="view-list" onClick={() => setViewsOpen((v) => !v)} data-testid="views-toggle">
+          View: {VIEWS.find(([id]) => id === view)?.[1] ?? "Front"} <span aria-hidden="true">{viewsOpen ? "▾" : "▴"}</span>
+        </button>
+        <div className="view-list" id="view-list">
+          {VIEWS.map(([id, label]) => <button key={id} className={view === id ? "view on" : "view"} aria-pressed={view === id} onClick={() => { pickView(id); setViewsOpen(false); }}>{label}</button>)}
+          <button className="view" onClick={() => { pickView("front", false); scene.current?.refit(); setViewsOpen(false); }} aria-label="Reset view">Reset</button>
+        </div>
       </div>
       {switchError && <p className="toast" role="alert">{switchError}</p>}
       {FIXTURE && <p className="fixture" role="status" data-testid="fixture-banner">Fixture: {fixtureCount!.toLocaleString("en-US")} synthetic ornaments. Writes are off. Rendered: <span className="num" data-testid="rendered-count">{rendered == null ? "…" : rendered.toLocaleString("en-US")}</span></p>}
@@ -608,7 +612,7 @@ function HangPanel(p: {
       </fieldset>
 
       <fieldset className="colors">
-        <legend>Colour</legend>
+        <legend>{draft.kind === 5 ? "Accent colour (hat and bow tie)" : "Colour"}</legend>
         <div className="swatches">
           {SWATCHES.map(([hex, name]) => (
             <label key={hex} className={draft.color === hex ? "sw on" : "sw"} title={name}>
@@ -688,24 +692,13 @@ function HangPanel(p: {
   );
 }
 
-function ReferPanel({ rt, client, tree, acct, acctError, onRetry, address, draft, refEdit, removeRef, retryRef, refCheck }: {
+export function ReferPanel({ rt, client, tree, acct, acctError, onRetry, address, draft, refEdit, removeRef, retryRef, refCheck }: {
   rt: Runtime; client: PublicClient; tree: TreeState | null; acct: AccountState | null; acctError: string | null; onRetry: () => void; address?: Address; draft: Draft;
   refEdit: string; removeRef: () => void; retryRef: () => void; refCheck: RefCheck | null;
 }) {
   const [copied, setCopied] = useState("");
-  const [earn, setEarn] = useState<{ total: bigint; count: number; toBlock: bigint } | null>(null);
-  const [earnErr, setEarnErr] = useState("");
+  const earn = useReferralEarnings(rt, address, tree);
   const link = address ? referralLink(address) : "";
-  const block = tree?.blockNumber;
-  const prices = tree?.prices;
-  useEffect(() => {
-    setEarn(null); setEarnErr("");
-    if (FIXTURE || !address || block == null || !prices) return;
-    let live = true;
-    readReferralEarnings(client, rt, address, prices, block).then((r) => { if (live) setEarn(r); }).catch((e) => { if (live) setEarnErr(explainError(e)); });
-    return () => { live = false; };
-  }, [client, rt, address, block, prices]);
-
   const copy = async () => {
     try { await navigator.clipboard.writeText(link); setCopied("Link copied."); }
     catch { setCopied("Copy failed. Select the link and copy it."); }
@@ -739,10 +732,11 @@ function ReferPanel({ rt, client, tree, acct, acctError, onRetry, address, draft
         </p>
         <h3>Earnings</h3>
         <dl className="facts">
-          <dt>Referral earnings</dt><dd className="num" data-testid="ref-earnings">{earnErr ? <span className="warn">Couldn’t read: {earnErr}</span> : earn ? `${formatEth(earn.total, 18)} from ${earn.count} purchase${earn.count === 1 ? "" : "s"}` : "Reading…"}</dd>
+          <dt>Referral credits, lifetime</dt><dd className="num" data-testid="ref-earnings"><EarningsValue e={earn.state} fixture={FIXTURE} /></dd>
           <dt>Claimable now</dt><dd className="num">{acct ? formatEth(acct.claimable, 18) : acctError ? <span className="warn">Couldn’t read</span> : "Reading…"}</dd>
         </dl>
-        <p className="hint">Referral earnings count only the 25% credits from purchases that named you, up to the confirmed block. Claimable now is your whole personal credit: referrals, any winnings and credited refunds, minus what you already claimed.</p>
+        <EarningsStatus e={earn.state} onRetry={earn.retry} />
+        <p className="hint">Referral credits count only the 25% credits from purchases that named you, up to the confirmed block. Claimable now is your whole personal credit: referrals, any winnings and credited refunds, minus what you already claimed.</p>
       </>}
       <h3>Who referred you</h3>
       <p className={`note ${incoming.tone}`}>{draft.ref && validAddress(draft.ref) ? <>Referrer <span className="mono">{short(draft.ref)}</span>. </> : null}{incoming.text}
@@ -754,6 +748,60 @@ function ReferPanel({ rt, client, tree, acct, acctError, onRetry, address, draft
       <p className="hint">To change it, open Hang, then Advanced, and enter another address. It is checked again right before you sign.</p>
     </section>
   );
+}
+
+/**
+ * One wallet's referral credits, scanned from OrnamentBought logs (see referrals.ts). The tracker is
+ * replaced, and its scan stopped, when the wallet, chain or contract changes; a newer confirmed
+ * block only asks the running tracker to catch up, so a slow scan is never restarted.
+ */
+export function useReferralEarnings(rt: Runtime, address: Address | undefined, tree: TreeState | null) {
+  const idle: EarningsState = { status: "idle", verified: null, target: null, progress: null, error: null };
+  const [state, setState] = useState<EarningsState>(idle);
+  const tracker = useRef<EarningsTracker | null>(null);
+  const prices = tree?.prices;
+  const havePrices = !!prices;
+  const key = !FIXTURE && address ? cacheKey(rt.chain.id, rt.address, address) : null;
+  useEffect(() => {
+    setState(idle);
+    if (!key || !address || !prices) return;
+    const t = new EarningsTracker({ rpcUrls: rt.rpcUrls, contract: rt.address, referrer: address, store: localStore(), key, prices, onChange: (s) => { if (!t.stopped) setState(s); } });
+    tracker.current = t;
+    setState(t.state);
+    return () => { t.stop(); if (tracker.current === t) tracker.current = null; };
+    // prices are fixed by the contract; only their arrival matters here
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, havePrices, rt]);
+  const block = tree?.blockNumber, hash = tree?.blockHash;
+  useEffect(() => { if (block != null && hash) tracker.current?.request(block, hash); }, [block, hash, key, havePrices]);
+  const retry = useCallback(() => tracker.current?.retry(), []);
+  return { state, retry };
+}
+
+function EarningsValue({ e, fixture }: { e: EarningsState; fixture: boolean }) {
+  if (fixture) return <>Not read in fixtures</>;
+  const v = e.verified;
+  if (!v) return e.status === "error" ? <span className="warn">Unavailable</span> : <>Reading…</>;
+  return <>{formatEth(v.total, 18)} from {v.count} purchase{v.count === 1 ? "" : "s"}</>;
+}
+
+/** Progress, staleness and failure of the referral scan, with the block every figure is verified at. */
+export function EarningsStatus({ e, onRetry }: { e: EarningsState; onRetry: () => void }) {
+  const v = e.verified;
+  const stale = !!v && e.target != null && v.block < e.target;
+  const pct = e.progress && e.progress.to >= e.progress.from
+    ? Math.min(100, Math.floor(Number(e.progress.cursor - e.progress.from) * 100 / Math.max(1, Number(e.progress.to - e.progress.from + 1n)))) : 0;
+  let text: React.ReactNode = null, tone = "note flush";
+  if (e.status === "scanning") text = <>{v ? `Verified at block ${v.block}. ` : ""}Reading purchase logs{e.target != null ? ` to block ${e.target}` : ""}: <span className="num">{pct}%</span></>;
+  else if (e.status === "error") {
+    tone = "note flush warn";
+    text = <>{v ? `Stale: last verified at block ${v.block}. ` : "Unavailable: no verified total yet, so none is shown. "}Couldn’t finish reading referral history. {e.error} <button className="link" onClick={onRetry} data-testid="ref-retry">Retry</button></>;
+  } else if (e.status === "ok" && v) text = stale ? `Stale: verified at block ${v.block}, newer blocks pending.` : `Verified at confirmed block ${v.block}.`;
+  if (!text) return null;
+  return <>
+    <p className={tone} role="status" aria-live="polite" data-testid="ref-earnings-status">{text}</p>
+    {e.status === "scanning" && <progress className="scan" max={100} value={pct} aria-label="Referral history read" />}
+  </>;
 }
 
 function SelectedCard({ o, rt, onClose }: { o: Ornament; rt: Runtime; onClose: () => void }) {

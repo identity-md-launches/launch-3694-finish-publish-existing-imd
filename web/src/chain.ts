@@ -285,8 +285,7 @@ export async function switchToChain(provider: Eip1193, rt: Runtime) {
 
 // ---------------------------------------------------------------- referrals
 
-/** Block the V1 contract was deployed in (deployments/handoff.json); referral logs are read from here. */
-export const DEPLOY_BLOCK = 12288185n;
+// Referral earnings (eth_getLogs over provider-limited ranges) live in ./referrals.ts.
 
 export type RefCheck =
   | { status: "eligible"; owned: number; block: bigint }
@@ -308,23 +307,4 @@ export async function checkReferrer(client: PublicClient, rt: Runtime, ref: Addr
   } catch (e) {
     return { status: "error", message: e instanceof Error ? e.message.split("\n")[0] : String(e) };
   }
-}
-
-/**
- * Referral-only earnings: the 25% credited to `referrer` by each confirmed purchase that named it.
- * The event names the referrer only when it was credited (it is zeroed otherwise), and the amount is
- * 25% of that kind's fixed price. Kept apart from claimable(), which also holds winnings and refunds.
- */
-export async function readReferralEarnings(client: PublicClient, rt: Runtime, referrer: Address, prices: readonly bigint[], toBlock: bigint) {
-  let total = 0n, count = 0;
-  const STEP = 49_999n;
-  for (let from = DEPLOY_BLOCK; from <= toBlock; from += STEP + 1n) {
-    const to = from + STEP > toBlock ? toBlock : from + STEP;
-    const logs = await client.getContractEvents({ address: rt.address, abi: rt.abi, eventName: "OrnamentBought", args: { referrer }, fromBlock: from, toBlock: to } as never);
-    for (const l of logs as unknown as { args: { kind: number } }[]) {
-      const price = prices[Number(l.args.kind) - 1];
-      if (price != null) { total += (price * 25n) / 100n; count++; }
-    }
-  }
-  return { total, count, toBlock };
 }

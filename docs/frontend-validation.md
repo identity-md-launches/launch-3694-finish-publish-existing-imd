@@ -1,5 +1,142 @@
 # Frontend validation (worker report)
 
+## Finish release: referral HTTP failure, UI finish, audit (job bd295d3f, 2026-12-09)
+
+Scope: referral earnings reads, the panel header, the landscape camera controls, Pepe's colours, plus the audit below. Contracts, owner, prices, slots, wishes and the 25/60/10/5 split (85% to gifts without an eligible referrer) are unchanged. No `.sol` file was edited. No deployment, token, pool or sales activation. Everything in this section is **mock**, **static** or **live read-only** evidence. No transaction was mined or signed for this release.
+
+### 1. Referral HTTP failure: cause and fix
+
+Reproduced with live read-only `eth_getLogs` against the three RPCs in `deployments/network.json`. The filter was address `0xfb0c…2d6f`, topics `[OrnamentBought, null, null, referrer]`, deploy block 12,288,185 to confirmed head 12,301,401. The filter was correct: `referrer` is the third indexed input, and the test checks the topic against the ABI.
+
+| Provider | Old request (deploy→head, 13,217 blocks) | 1,000 blocks at deploy | Last 1,000 blocks |
+|---|---|---|---|
+| ethereum-sepolia-rpc.publicnode.com | `4444 pruned history unavailable` | `4444 pruned history unavailable` | ok, 0 logs |
+| rpc.sepolia.ethpandaops.io | ok, 0 logs (limit is 30,000: `-32012 maxAllowedRange 30000` for 50,000) | ok | ok |
+| sepolia.rpc.sentio.xyz | HTTP 429 `public eth_getLogs is limited to 1000 blocks` | ok | ok |
+
+Cause: `readReferralEarnings` (`web/src/chain.ts`, removed) sent ranges of up to 50,000 blocks through viem's fallback. It had no per-provider range limit or pruned-history handling, and one refusal failed the whole read.
+
+Fix: `web/src/referrals.ts`.
+- **Provider limits:** `profileFor` (line 59) starts Sentio and any unknown host at 1,000 blocks, PublicNode at 5,000 and ethpandaops at 10,000.
+- **Error handling:** `classify` (line 45) sorts each refusal as range, pruned, rate or transient. On a range refusal, the scan adopts the stated limit or halves the range. On pruned history, it marks that provider unusable below that block and moves on. 429, 5xx and timeouts get 3 attempts with 0.5–8 s backoff, then the next provider. Each request has a 10 s timeout.
+- **No silent gaps:** if every provider fails a range, `ScanError` names it. No range is skipped, and a partial sum is never reported as a total.
+- **Cache and reorgs:** confirmed progress is cached in `localStorage` per chain/contract/wallet. Logs are deduplicated by tx hash and log index, and `removed` logs are ignored. Logs outside the filter are rejected. A checkpoint's block hash is rechecked; if it changed (a reorg), or the checkpoint was mid-scan, the last 64 blocks are read again.
+- **One scan at a time:** `EarningsTracker` (line 257) runs one scan at a time and catches up to the newest confirmed block. It is stopped when the wallet, network or contract changes.
+
+UI (`web/src/App.tsx:735`, `EarningsStatus` at :789):
+- "Referral credits, lifetime" is shown separately from "Claimable now".
+- While reading: a progress bar and percentage.
+- After a failure: "Stale: last verified at block N" or "Unavailable: no verified total yet". It never shows 0.
+- Retry is always offered after a failure, and the verified block is shown.
+- Copy and Share do not depend on the earnings read.
+- The browser uses only the public RPCs; there are no keys.
+
+Live result (`LIVE_RPC=1 npx vitest run tests/live-rpc.test.ts`, 2 passed). Each provider alone:
+- PublicNode: fails, with the pruned range named.
+- ethpandaops: complete in 113 ms.
+- Sentio: complete in 2,398 ms (14 requests of 1,000 blocks or fewer).
+
+The fallback list completes in 170 ms. It found 0 credited purchases, which is correct because sales were never activated. So the live run proves the reads and filters work, not the sums. The sums are covered by the mocks.
+
+### 2. UI finish
+
+- **Sticky panel header:** heading and Close stay in view while the panel scrolls (`web/src/styles.css:59`; phone sheet :207, landscape :231).
+- **Escape:** closes the compact camera menu first, then cancels branch picking, then closes the panel on every layout and returns focus to the open button (`web/src/App.tsx:217`).
+- **Landscape camera menu:** at 667×375 and 844×390 (`min-width: 561px and max-height: 500px`), the camera bar becomes one "View: Front ▴" toggle (`aria-expanded`, `aria-controls`, `web/src/App.tsx:410`). Front, Side, Rear, Close and Reset open above it. The menu closes on a choice, on Escape and on a tap elsewhere (`web/src/styles.css:237`). The landscape side panel is 340 px (was 360), which leaves 311 px of tree at 667 wide. Portrait collapsed startup, branch-picking collapse and the safe-area insets are unchanged.
+- **Pepe (kind 5):** the face and eyelids are fixed frog green `#4f9a3a` (`web/src/scene/ornaments.ts:14`, :108, :119). The buyer's colour goes to a beret and a bow tie, at both LODs (near q=16, far q=7). Eye whites, pupils and lips keep their fixed colours. The card thumbnail matches (`web/src/ui/OrnamentIcon.tsx`), and the colour legend reads "Accent colour (hat and bow tie)" for Pepe. The preview and confirmed instances use the same `kindGeometries`. Kind IDs 1–7 and slots are unchanged.
+
+### 3. Commands and results (this machine, final source)
+
+| Command | Result |
+|---|---|
+| `cd web && npm run build` (tsc -b, vite build, manifest, copy to `../dist`) | passed; `dist/index.html` uses `./assets/…`; manifest lists 24 assets |
+| `npm run typecheck` (inside build) | passed |
+| `npx vitest run` | 11 files: 123 passed, 2 skipped (the opt-in live suite), 0 failed |
+| `LIVE_RPC=1 npx vitest run tests/live-rpc.test.ts` | 2 passed (live read-only, results above) |
+| `forge test` (repo root) | 93 passed, 0 failed, 7 skipped (Sepolia fork suite needs a fork RPC) |
+| `node --test tools/v2-preflight/guard.test.mjs tools/sepolia-snapshot/snapshot.test.mjs` | 24 passed, 2 skipped, 0 failed |
+| `cd web && node --test tools/hosted-check/adapter.test.mjs tools/judging/core.test.mjs` | 6 passed, **1 failed**: `core.test.mjs` needs a `solc` binary on PATH (`spawnSync solc ENOENT`); it fails the same way on the unmodified baseline |
+| `node tests/e2e/{revision4,review-fixture,scene-fixes}.mjs` | **did not run**: Chromium cannot start (`libglib-2.0.so.0` missing; no root, `apt-get download` has no source) |
+| `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | **did not run**: same cause (Playwright cannot launch). No screenshots exist for this release |
+
+New regression tests in `web/tests/finish.test.tsx` (27 tests):
+
+**Referral scanner (mocked providers):**
+- Provider answers recorded verbatim, and Sentio's non-JSON-RPC HTTP 429 body.
+- The filter topics checked against the ABI.
+- The old 50,000-block request is refused by all three providers.
+- Every Sentio request stays at 1,000 blocks or fewer.
+- Adaptive splitting on a stated or unstated limit.
+- Fallback past PublicNode's pruned history.
+- 429/503 retry with backoff, bounded.
+- A hung provider times out.
+- A mid-scan failure raises `ScanError`, keeps an unverified checkpoint, and the next scan resumes from it.
+- Duplicate and overlapping logs are counted once.
+- Incremental scan from a verified checkpoint.
+- A reorg drops the removed log and re-reads 64 blocks.
+- `removed` and off-filter logs are handled.
+
+**Earnings tracker:**
+- States: progress, then a verified total with its block.
+- A failure keeps the last verified total (never zero), then Retry recovers.
+- A reload restores the cached total.
+- Never two scans at once.
+- A wallet change stops the old scan and reports nothing after the stop.
+
+**Public refresh:**
+- A read slower than 24 s (30 s, fake timers) finishes and is shown, with no overlapping read (`web/src/serial.ts`, extracted from App).
+- A wallet-only error does not reach the gift strip.
+
+**Pepe:**
+- Green face and buyer-coloured accessories at both LODs.
+- The thumbnail face, beret and bow tie are correct.
+
+**Referrer rules (`checkReferrer`):**
+- Self-referral, owned and not-owned referrers, read errors.
+- The pre-sign recheck reads at the latest block.
+
+**Refer panel and layout:**
+- The real `ReferPanel` with all RPCs answering 502 shows "Unavailable" and Retry, never "0 ETH", and Copy and Share still copy the link.
+- Static CSS and source rules for the sticky head and the landscape toggle.
+
+The existing polish test "Pepe … on a skin-coloured head" was changed to the new rule: the brief replaces the buyer-coloured face.
+
+Already covered by earlier suites and still passing:
+- Referral validation, removal and persistence (`polish.test.tsx`, `revision*.test.ts`).
+- Truthful 60%/85% split quotes (`revision4.test.ts`).
+- Drafts and the guide.
+- Fixtures 0/100/10000 and the seven ornament models at both LODs (`polish.test.tsx`).
+
+### 4. Hosting
+
+Before this release, the host served CID `bafybeicbiliwjixrfingswkjx2geauto5od4z4vzy4znycrxbfjyrkateq` (bundle `assets/index-6mIAw5KD.js`). Its CSP header includes `connect-src 'self' https: wss:`, which allows the browser's direct JSON-RPC POSTs to the public RPCs.
+
+This job commits the new export in `dist/` (`assets/index-MQOeaoUp.js`, `assets/index-BAumFcLK.css`). The platform pins and names it after the job. The new hosted CID, hosted bundle, CSP and critical flows on the published site are **not verified by this worker**; they are pending until publication.
+
+### 5. Not performed (limitations)
+
+- No rendered browser checks for this release: screenshots at 360/390 portrait, 667×375 and 844×390 landscape, and 1440 desktop; panel scroll with the sticky head; the View menu; WebGL rendering of the new Pepe at either LOD; console/resource errors.
+- No GPU or device was available: headless Chromium could not start. GPU/device rendering is unknown.
+- Physical-device tests (iOS Safari, Android Chrome, safe areas, on-screen keyboard, pinch/drag) are pending.
+- Live `eth_getLogs` ran from Node, not from a browser. CORS on each provider's error responses was not observed. Requests sent to Sentio are capped at 1,000 blocks, so its 429 range refusal is not expected from the site.
+
+### Better Interface review (six domains, without a browser)
+
+Coverage: the "without a browser" checks were applied to the changed surfaces (Refer earnings, panel head, camera menu, Pepe card and legend). Every "with a browser" check is **Not verified**, including rendered contrast of the new progress bar and the amber status.
+
+| Domain | Severity | Finding | Fix |
+|---|---|---|---|
+| Accessibility | HIGH | Close was inside the scrolling panel and scrolled out of view (`web/src/styles.css:59`) | sticky head with Close; Escape closes on every layout (`web/src/App.tsx:217`) |
+| Accessibility | MEDIUM | The landscape camera menu needs a name and state | native button with `aria-expanded`/`aria-controls`; Escape returns focus to it |
+| Layout | MEDIUM | At 667×375 the five camera buttons wrapped beside a 360 px panel | one toggle and a menu; panel 340 px |
+| Writing | HIGH | A failed earnings read said "Couldn't read" with no recovery; any total could read as complete | "Unavailable" or "Stale: last verified at block N", the cause, and Retry; "Referral credits, lifetime" kept apart from "Claimable now" |
+| Typography | LOW | The percentage could jitter | `.num` (tabular figures) on the percentage |
+| Colors | LOW | Pepe's face took any chosen colour, so features could vanish on dark or green picks | fixed green face; colour on accessories only |
+| UI | — | Loading, error, stale, ok and empty states defined for earnings | none needed |
+
+Completion: **Incomplete for rendered and device checks**. Source, build, unit, mock and live-read checks are complete as listed above.
+
+
 ## Polish release (job 13a02875, 2026-12-09)
 
 Scope: emerald and gold panel and phone bottom sheet, gift strip, `#guide` page, referrals, ornament models, wood-aware slot picking, walker gait, og:image and activation docs. Contracts, owner, prices, slots, wishes and economics are unchanged; nothing was deployed and sales stay closed.
