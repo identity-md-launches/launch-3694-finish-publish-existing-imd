@@ -299,7 +299,8 @@ export class FrogTroupe {
     const r = f.rig.root;
     r.position.set(Math.sin(a) * radius, 0.012, Math.cos(a) * radius);
     r.rotation.y = a + (dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-    if (this.still) stand(f.rig); else walkCycle(f.rig, Math.abs(a) * radius);
+    // the stride is driven by the unwrapped distance walked: the angle wraps every lap, the gait must not
+    if (this.still) stand(f.rig); else walkCycle(f.rig, Math.abs(t * 0.12) * radius);
     f.rig.head.rotation.y = this.still ? 0 : Math.sin(t * 0.7) * 0.25;
   }
 

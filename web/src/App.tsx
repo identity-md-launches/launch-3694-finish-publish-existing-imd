@@ -2,15 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAccount, useWalletClient } from "wagmi";
 import { parseEther, type Address, type PublicClient } from "viem";
 import { KINDS, MODEL_CREDIT, MODEL_LOD_URLS, NOTICES_URL, REFRESH_MS, SLOT_FILE_URL, type Runtime } from "./config";
-import { BlockChangedError, makePublicClient, readAccount, readTree, readWishes, sendTx, switchToChain, watchTx, type AccountState, type Eip1193, type Ornament, type TreeState, type TxPhase, type TxRequest, type WatchedTx } from "./chain";
+import { BlockChangedError, checkReferrer, makePublicClient, readAccount, readReferralEarnings, readTree, readWishes, sendTx, switchToChain, watchTx, type AccountState, type Eip1193, type Ornament, type RefCheck, type TreeState, type TxPhase, type TxRequest, type WatchedTx } from "./chain";
 import { colorToHex, explainError, formatDuration, formatEth, formatUtc, hexToColor, sha256Hex, short, utf8Bytes, validAddress, ZERO, ZERO32 } from "./lib";
 import { TreeScene, type ViewName } from "./scene/TreeScene";
 import { fixtureOrnaments, loadSlots, parseSlot, type LoadedSlots } from "./scene/slots";
 import { canDispatch, RELEASE_CLOSED, RELEASE_CLOSED_BUY_NOTE, RELEASE_CLOSED_NOTE, refundAmounts } from "./release";
 import { ConnectSheet } from "./wallet/ConnectSheet";
+import { GiftStrip } from "./ui/GiftStrip";
+import { OrnamentIcon } from "./ui/OrnamentIcon";
+import { loadDraft, referralLink, saveDraft, syncRefInUrl, type Draft } from "./ui/draft";
 
-type Tab = "hang" | "find" | "wish" | "account" | "rules" | "setup" | "export";
+type Tab = "hang" | "find" | "wish" | "refer" | "account" | "rules" | "setup" | "export";
+const TAB_TITLES: Record<Tab, string> = { hang: "Hang an ornament", find: "Find an ornament", wish: "Enter a free wish", refer: "Your referral link", account: "Your balances", rules: "Rules and public data", setup: "Contract roles", export: "Export wishes" };
 const PENDING_KEY = "imd-tree-pending-tx";
+const NARROW = "(max-width: 760px)";
 /** ?fixture=0|100|10000 (or the older #fixture=): an isolated, labelled synthetic view. No chain reads, no wallet, no writes. */
 export const fixtureCount = (() => {
   const v = new URLSearchParams(location.search).get("fixture") ?? /fixture=(\d+)/.exec(location.hash)?.[1];
@@ -29,8 +34,9 @@ function fixtureTree(n: number): TreeState {
   };
 }
 const VIEWS: [ViewName, string][] = [["front", "Front"], ["side", "Side"], ["rear", "Rear"], ["close", "Close"]];
+export const SWATCHES: [string, string][] = [["#c8102e", "Red"], ["#e9b949", "Gold"], ["#f5f1e6", "Ivory"], ["#1f8a5f", "Emerald"], ["#4f9b3a", "Frog green"], ["#1f5fbf", "Blue"], ["#9fd3ff", "Ice"], ["#7b2cbf", "Plum"]];
 
-export function App({ rt }: { rt: Runtime }) {
+export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
   const client = useMemo<PublicClient>(() => makePublicClient(rt), [rt]);
   const { address, isConnected, chainId, connector } = useAccount();
   const { data: wallet } = useWalletClient();
@@ -38,6 +44,7 @@ export function App({ rt }: { rt: Runtime }) {
   const scene = useRef<TreeScene | null>(null);
   const [slots, setSlots] = useState<LoadedSlots | null>(null);
   const [tree, setTree] = useState<TreeState | null>(null);
+  const [lastOk, setLastOk] = useState<number | null>(null);
   const [accountRead, setAccountRead] = useState<{ scope: string; tree: TreeState; data: AccountState } | null>(null);
   const accountScope = isConnected && address ? `${chainId}:${address.toLowerCase()}` : "";
   const readScope = useRef(accountScope);
@@ -55,6 +62,21 @@ export function App({ rt }: { rt: Runtime }) {
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [rendered, setRendered] = useState<number | null>(null);
   const [view, setView] = useState<ViewName>("front");
+  // the draft survives tab changes, the sheet closing and reloads (sessionStorage)
+  const [{ draft: initialDraft, badRef }] = useState(() => loadDraft());
+  const [draft, setDraftState] = useState<Draft>(initialDraft);
+  const setDraft = useCallback((patch: Partial<Draft>) => setDraftState((d) => ({ ...d, ...patch })), []);
+  useEffect(() => { saveDraft(draft); }, [draft]);
+  useEffect(() => { if (!FIXTURE) syncRefInUrl(draft.ref); }, [draft.ref]);
+  // phones open with the tree visible and the panel collapsed; wider screens open the side panel
+  const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches);
+  const [open, setOpen] = useState(() => !matchMedia(NARROW).matches);
+  const [picking, setPicking] = useState(false);
+  const pickingRef = useRef(false);
+  pickingRef.current = picking;
+  const reopenAfterPick = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const openBtnRef = useRef<HTMLButtonElement>(null);
 
   const wrongChain = !FIXTURE && isConnected && chainId !== rt.chain.id;
   // fixture views never write: no wallet is ever "ready" there
@@ -62,6 +84,30 @@ export function App({ rt }: { rt: Runtime }) {
     && wallet.account.address.toLowerCase() === address.toLowerCase() && wallet.chain?.id === rt.chain.id;
   const signingScope = useRef("");
   signingScope.current = ready ? accountScope : "";
+
+  useEffect(() => {
+    const mq = matchMedia(NARROW);
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+
+  const openPanel = useCallback((t?: Tab) => {
+    if (t) setTab(t);
+    setOpen(true);
+    requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
+  }, []);
+  const closePanel = useCallback(() => {
+    setOpen(false);
+    requestAnimationFrame(() => openBtnRef.current?.focus({ preventScroll: true }));
+  }, []);
+
+  function finishPicking() {
+    setPicking(false);
+    if (reopenAfterPick.current) { reopenAfterPick.current = false; setOpen(true); }
+  }
+  const finishRef = useRef(finishPicking);
+  finishRef.current = finishPicking;
 
   // ---------- scene first, then chain data ----------
   useEffect(() => {
@@ -72,8 +118,11 @@ export function App({ rt }: { rt: Runtime }) {
     let active = true;
     const diagnostics = s.diagnostics();
     Object.defineProperty(window, "__tree", { value: diagnostics, configurable: true });
-    s.onPick = (slot) => { setChoices(null); setSelected(slot); };
-    s.onAmbiguous = (list) => setChoices(list);
+    s.onPick = (slot) => {
+      setChoices(null); setSelected(slot);
+      if (pickingRef.current) { setDraftState((d) => ({ ...d, slot })); finishRef.current(); }
+    };
+    s.onAmbiguous = (list) => { setChoices(list); if (pickingRef.current && matchMedia(NARROW).matches) setOpen(true); };
     s.onRendered = (n) => setRendered(n);
     const vis = () => s.setRunning(document.visibilityState !== "hidden");
     document.addEventListener("visibilitychange", vis);
@@ -94,15 +143,33 @@ export function App({ rt }: { rt: Runtime }) {
     };
   }, []);
 
+  const startPicking = () => {
+    setPicking(true); setChoices(null);
+    reopenAfterPick.current = matchMedia(NARROW).matches;
+    if (reopenAfterPick.current) setOpen(false); // the sheet gets out of the way while choosing a branch
+  };
+  useEffect(() => { scene.current?.setPickEmpty(picking); }, [picking]);
+
+  // Escape: cancel branch selection first, else close the phone sheet
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (pickingRef.current) { finishRef.current(); return; }
+      if (open && narrow) closePanel();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [open, narrow, closePanel]);
+
   const refresh = useCallback(async () => {
-    if (FIXTURE) { setTree(fixtureTree(fixtureCount!)); return; }
+    if (FIXTURE) { setTree(fixtureTree(fixtureCount!)); setLastOk(Date.now()); return; }
     if (readScope.current !== accountScope) return;
     const seq = ++readSequence.current;
     const current = () => seq === readSequence.current && readScope.current === accountScope;
     try {
       const t = await readTree(client, rt);
       if (!current()) return;
-      setTree(t); setReadError(null);
+      setTree(t); setReadError(null); setLastOk(Date.now());
       if (address && accountScope) {
         const data = await readAccount(client, rt, address, t.blockNumber);
         if (current()) setAccountRead({ scope: accountScope, tree: t, data });
@@ -117,23 +184,38 @@ export function App({ rt }: { rt: Runtime }) {
     const id = setInterval(refresh, REFRESH_MS);
     return () => { clearInterval(id); readSequence.current++; };
   }, [refresh]);
+  // re-render twice a minute so a read that stopped refreshing is marked stale
+  const [, setTick] = useState(0);
+  useEffect(() => { const id = setInterval(() => setTick((n) => n + 1), 30_000); return () => clearInterval(id); }, []);
 
-  // tell the scene which part of the canvas the header and the panel leave visible
+  // Tell the scene which part of the canvas the header, the panel or sheet and the dock leave visible,
+  // and re-frame the tree whenever any of them (or the viewport) changes.
   useEffect(() => {
     const top = document.querySelector<HTMLElement>(".top"), panel = document.querySelector<HTMLElement>(".panel");
-    // overlays drawn across the top of a narrow screen (view buttons, fixture banner) count as header
-    const overlays = [...document.querySelectorAll<HTMLElement>(".views, .fixture")];
+    const dock = document.querySelector<HTMLElement>(".dock"), views = document.querySelector<HTMLElement>(".views");
     const update = () => {
-      const p = panel?.getBoundingClientRect();
-      const narrow = innerWidth <= 760;
-      const headerBottom = Math.max(top?.getBoundingClientRect().bottom ?? 0, ...overlays.map((o) => (narrow || o.classList.contains("fixture") ? o.getBoundingClientRect().bottom + 4 : 0)));
-      scene.current?.setObstructions(headerBottom, p ? { left: p.left, top: p.top, width: p.width } : null);
+      const isNarrow = matchMedia(NARROW).matches;
+      const overlays = [...document.querySelectorAll<HTMLElement>(".fixture, .pick-bar")];
+      const headerBottom = Math.max(top?.getBoundingClientRect().bottom ?? 0, isNarrow && views ? views.getBoundingClientRect().bottom + 4 : 0,
+        ...overlays.map((o) => o.getBoundingClientRect().bottom + 4));
+      const p = open && panel ? panel.getBoundingClientRect() : null;
+      const d = dock?.getBoundingClientRect();
+      if (isNarrow) {
+        // phone: the open sheet or, when collapsed, the dock is the bottom obstruction
+        const r = p ?? d;
+        scene.current?.setObstructions(headerBottom, r ? { left: 0, top: r.top, width: innerWidth } : null, 0);
+      } else {
+        scene.current?.setObstructions(headerBottom, p ? { left: p.left, top: p.top, width: p.width } : null, d ? Math.max(0, innerHeight - d.top) : 0);
+      }
     };
     const ro = new ResizeObserver(update);
-    for (const el of [top, panel, ...overlays]) if (el) ro.observe(el);
-    addEventListener("resize", update); update();
-    return () => { ro.disconnect(); removeEventListener("resize", update); };
-  }, []);
+    for (const el of [top, panel, dock, views]) if (el) ro.observe(el);
+    addEventListener("resize", update);
+    addEventListener("orientationchange", update);
+    window.visualViewport?.addEventListener("resize", update);
+    update();
+    return () => { ro.disconnect(); removeEventListener("resize", update); removeEventListener("orientationchange", update); window.visualViewport?.removeEventListener("resize", update); };
+  }, [open, picking, narrow, tab]);
   useEffect(() => { if (slots && tree && fixtureCount == null) scene.current?.setOrnaments(tree.ornaments); }, [slots, tree]);
 
   // resume a transaction that was pending when the page was closed
@@ -199,76 +281,350 @@ export function App({ rt }: { rt: Runtime }) {
     setSwitching(false);
   };
 
+  // the incoming referrer, checked against the confirmed block with the contract's own rule
+  const [refCheck, setRefCheck] = useState<RefCheck | null>(null);
+  const treeBlock = tree?.blockNumber;
+  useEffect(() => {
+    setRefCheck(null);
+    if (FIXTURE || !draft.ref || !validAddress(draft.ref) || treeBlock == null) return;
+    let live = true;
+    checkReferrer(client, rt, draft.ref as Address, address, treeBlock).then((r) => { if (live) setRefCheck(r); });
+    return () => { live = false; };
+  }, [client, rt, draft.ref, address, treeBlock]);
+
   const slotVerified = !!tree && !!slots && tree.slotDataVersion === slots.file.version && tree.slotDataSha256 === `0x${slots.sha256}`;
   const isOwner = !!address && !!tree && address.toLowerCase() === tree.owner.toLowerCase();
   const isPending = !!address && !!tree && address.toLowerCase() === tree.pendingOwner.toLowerCase();
   const isJudge = !!address && !!tree && tree.judge !== ZERO && address.toLowerCase() === tree.judge.toLowerCase();
   const sel = selected != null ? bySlot.get(selected) : undefined;
 
-  const go = (slot: number) => { setSelected(slot); scene.current?.focusSlot(slot); };
+  const go = (slot: number) => { setSelected(slot); scene.current?.focusSlot(slot); if (narrow) setOpen(false); };
   useEffect(() => { scene.current?.focusSlot(selected, false); }, [selected]);
 
-  const tabs: [Tab, string][] = FIXTURE ? [["hang", "Hang"], ["find", "Find"], ["wish", "Wish"], ["account", "Account"], ["rules", "Rules"]]
-    : [["hang", "Hang"], ["find", "Find"], ["wish", "Wish"], ["account", "Account"], ["rules", "Rules"], ...((isOwner || isPending || isJudge) ? [["setup", isJudge ? "Judge" : "Owner"]] as [Tab, string][] : []), ["export", "Export"]];
+  // the 3D preview: the chosen kind and colour on the chosen free branch
+  const draftTaken = draft.slot != null && bySlot.has(draft.slot);
+  useEffect(() => {
+    scene.current?.setPreview(draft.slot != null && !draftTaken ? draft.slot : null, draft.kind, hexToColor(draft.color));
+  }, [draft.slot, draft.kind, draft.color, draftTaken, slots]);
+
+  const visitorTabs: [Tab, string][] = [["hang", "Hang"], ["find", "Find"], ["wish", "Free wish"], ["refer", "Refer"], ["account", "Account"]];
+  const toolTabs: [Tab, string][] = [["rules", "Rules & data"], ["export", "Export"], ...(!FIXTURE && (isOwner || isPending || isJudge) ? [["setup", isJudge ? "Judge tools" : "Owner tools"]] as [Tab, string][] : [])];
   const pickView = (v: ViewName, animate = true) => { setView(v); setSelected(null); scene.current?.setView(v, animate); };
 
   return (
-    <div className="app">
-      <canvas ref={canvas} className="stage" aria-label="3D Christmas tree. Drag to orbit, scroll or pinch to zoom, tap an ornament to see it." />
+    <div className={`app ${open ? "is-open" : "is-closed"}`}>
+      <canvas ref={canvas} className="stage" aria-label="3D Christmas tree. Drag to orbit, pinch or scroll to zoom, tap an ornament to see it." />
       <header className="top">
         <div className="brand">
           <img src="./favicon.svg" width={28} height={28} alt="" />
           <h1>IMD Christmas Tree</h1>
         </div>
-        {FIXTURE ? <span className="pill fixture-pill">Fixture view</span> : <ConnectSheet wrongChain={wrongChain} chainName={rt.chain.name} onSwitch={doSwitch} switching={switching} />}
+        <div className="top-actions">
+          <a className="btn btn-ghost guide-link" href="#guide" onClick={(e) => { e.preventDefault(); onGuide(); }}>How it works</a>
+          {FIXTURE ? <span className="pill fixture-pill">Fixture view</span> : <ConnectSheet wrongChain={wrongChain} chainName={rt.chain.name} onSwitch={doSwitch} switching={switching} />}
+        </div>
       </header>
       <div className="views" role="group" aria-label="Camera view">
         {VIEWS.map(([id, label]) => <button key={id} className={view === id ? "view on" : "view"} aria-pressed={view === id} onClick={() => pickView(id)}>{label}</button>)}
-        <button className="view" onClick={() => pickView("front", false)}>Reset view</button>
+        <button className="view" onClick={() => { pickView("front", false); scene.current?.refit(); }} aria-label="Reset view">Reset</button>
       </div>
       {switchError && <p className="toast" role="alert">{switchError}</p>}
       {FIXTURE && <p className="fixture" role="status" data-testid="fixture-banner">Fixture: {fixtureCount!.toLocaleString("en-US")} synthetic ornaments. Writes are off. Rendered: <span className="num" data-testid="rendered-count">{rendered == null ? "…" : rendered.toLocaleString("en-US")}</span></p>}
       {sceneMsg && <p className="scene-msg" role="status">{sceneMsg}</p>}
+      {picking && <div className="pick-bar" role="status" data-testid="pick-bar">
+        <span>Tap a gold marker on a branch. Drag or pinch to look around.</span>
+        <button className="btn" onClick={finishPicking}>Cancel</button>
+      </div>}
 
-      <main className="panel">
-        <p className="status">
-          <strong className="num">{tree ? Number(tree.ornamentCount).toLocaleString("en-US") : "…"}</strong> of 10,000 ornaments hung
-          <span className="pill">{FIXTURE ? "Writes off" : "Sales closed"}</span>
-        </p>
-        <p className="hint rendered">On the tree now: <span className="num" data-testid="rendered">{rendered == null ? "loading" : `${rendered.toLocaleString("en-US")} ornaments rendered`}</span>{FIXTURE ? " (synthetic)" : ""}</p>
-        {readError && <p className="note err" role="alert">Chain read failed: {readError} <button className="link" onClick={refresh}>Retry</button></p>}
-        <nav className="tabs" aria-label="Sections">
-          {tabs.map(([id, label]) => <button key={id} className={tab === id ? "tab on" : "tab"} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>{label}</button>)}
+      <section className="panel" id="panel" aria-labelledby="panel-title" hidden={!open} data-testid="panel">
+        <div className="panel-head">
+          <h2 id="panel-title" ref={headingRef} tabIndex={-1}>{TAB_TITLES[tab]}</h2>
+          <button className="x" aria-label="Close the panel" aria-controls="panel" aria-expanded={open} onClick={closePanel} data-testid="close-panel">×</button>
+        </div>
+        <nav className="tabs" aria-label="Visitor sections">
+          {visitorTabs.map(([id, label]) => <button key={id} className={tab === id ? "tab on" : "tab"} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>{label}</button>)}
         </nav>
+        {readError && !tree && <p className="note err" role="alert">Chain read failed: {readError} <button className="link" onClick={refresh}>Retry</button></p>}
 
         {choices && <section className="card" aria-label="Choose an ornament" data-testid="pick-choices">
-          <div className="row-between"><h2>Which ornament?</h2><button className="x" aria-label="Close the ornament choices" onClick={() => setChoices(null)}>×</button></div>
-          <p className="note">Your tap touched {choices.length} ornaments. Choose one.</p>
+          <div className="row-between"><h3>Which {picking ? "branch" : "ornament"}?</h3><button className="x" aria-label="Close the choices" onClick={() => setChoices(null)}>×</button></div>
+          <p className="note">Your tap touched {choices.length} {picking ? "free branches" : "ornaments"}. Choose one.</p>
           <div className="choices">{choices.map((slot) => {
             const o = bySlot.get(slot);
-            return <button key={slot} className="btn" onClick={() => { setChoices(null); go(slot); }}>
-              {o && <span className="swatch" style={{ background: colorToHex(o.color) }} />}Slot {slot}{o ? ` · ${KINDS[o.kind - 1]?.name ?? o.kind}` : " · empty"}
+            return <button key={slot} className="btn" onClick={() => {
+              setChoices(null);
+              if (picking) { setDraft({ slot }); setSelected(slot); finishPicking(); } else go(slot);
+            }}>
+              {o && <span className="swatch" style={{ background: colorToHex(o.color) }} />}Slot {slot}{o ? ` · ${KINDS[o.kind - 1]?.name ?? o.kind}` : " · free"}
             </button>;
           })}</div>
         </section>}
         {sel && <SelectedCard o={sel} rt={rt} onClose={() => setSelected(null)} />}
         {tx && <TxStatus tx={tx} rt={rt} onClose={() => setTx(null)} busy={busy} />}
 
-        {tab === "hang" && <HangForm rt={rt} tree={tree} slots={slots} ready={ready} isConnected={isConnected} wrongChain={wrongChain} slotVerified={slotVerified}
-          selected={selected} setSelected={go} clearSelected={() => setSelected(null)} bySlot={bySlot} busy={busy} address={address} client={client} scene={scene} run={run} />}
+        {tab === "hang" && <HangPanel rt={rt} tree={tree} slots={slots} ready={ready} isConnected={isConnected} wrongChain={wrongChain} slotVerified={slotVerified}
+          draft={draft} setDraft={setDraft} taken={draftTaken} startPicking={startPicking} picking={picking} focus={(n) => { setSelected(n); scene.current?.focusSlot(n); }}
+          refCheck={refCheck} badRef={badRef} busy={busy} address={address} client={client} run={run} />}
         {tab === "find" && <FindPanel tree={tree} acct={acct} isConnected={isConnected} go={go} />}
-        {tab === "wish" && <WishPanel tree={tree} acct={acct} ready={ready} busy={busy} run={run} />}
+        {tab === "wish" && <WishPanel tree={tree} acct={acct} ready={ready} busy={busy} run={run} wish={draft.freeWish} setWish={(freeWish) => setDraft({ freeWish })} />}
+        {tab === "refer" && <ReferPanel rt={rt} client={client} tree={tree} acct={acct} address={isConnected ? address : undefined} draft={draft} setDraft={setDraft} refCheck={refCheck} />}
         {tab === "account" && <AccountPanel tree={tree} acct={acct} ready={ready} isConnected={!FIXTURE && isConnected} busy={busy} run={run} />}
-        {tab === "rules" && (FIXTURE ? <section><h2>Rules and configuration</h2><p className="note">Fixture view: the contract is not read here. Open the site without <span className="mono">?fixture</span> to see the live terms.</p></section> : <RulesPanel rt={rt} tree={tree} slots={slots} slotVerified={slotVerified} />)}
+        {tab === "rules" && (FIXTURE ? <section><p className="note">Fixture view: the contract is not read here. Open the site without <span className="mono">?fixture</span> to see the live terms.</p></section> : <RulesPanel rt={rt} tree={tree} slots={slots} slotVerified={slotVerified} />)}
         {tab === "setup" && tree && <SetupPanel tree={tree} ready={ready} busy={busy} run={run} isOwner={isOwner} isPending={isPending} isJudge={isJudge} />}
         {tab === "export" && <ExportPanel rt={rt} client={client} tree={tree} />}
 
+        <nav className="tools" aria-label="Public data and tools">
+          <span className="hint">Public data and tools</span>
+          <div className="tools-row">{toolTabs.map(([id, label]) => <button key={id} className={tab === id ? "tab on" : "tab"} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>{label}</button>)}
+            <a className="tab" href="#guide" onClick={(e) => { e.preventDefault(); onGuide(); }}>Guide</a></div>
+        </nav>
         <footer className="foot">
           {tree && !FIXTURE && <p>Confirmed state at block <a href={`${rt.explorer}/block/${tree.blockNumber}`} target="_blank" rel="noreferrer">{tree.blockNumber.toString()}</a> on {rt.chain.name}. Contract <a className="mono" href={`${rt.explorer}/address/${rt.address}`} target="_blank" rel="noreferrer">{short(rt.address)}</a>.</p>}
-          <p>Tree: <a href={MODEL_CREDIT.url} target="_blank" rel="noreferrer">{MODEL_CREDIT.title} by {MODEL_CREDIT.author}</a>, <a href={MODEL_CREDIT.licenseUrl} target="_blank" rel="noreferrer">{MODEL_CREDIT.license}</a>. Modified: compressed, textures re-encoded to WebP, simplified for distance, recoloured, ornaments added. Courtyard and frogs are original. <a href={NOTICES_URL}>Asset and software notices</a>. Testnet ETH only; no guaranteed returns.</p>
+          <p>Tree: <a href={MODEL_CREDIT.url} target="_blank" rel="noreferrer">{MODEL_CREDIT.title} by {MODEL_CREDIT.author}</a>, <a href={MODEL_CREDIT.licenseUrl} target="_blank" rel="noreferrer">{MODEL_CREDIT.license}</a>. Modified: compressed, textures re-encoded to WebP, simplified for distance, recoloured, ornaments added. Courtyard and frogs are original. <a href={NOTICES_URL}>Asset and software notices</a>. Test ETH only; no guaranteed returns.</p>
         </footer>
-      </main>
+      </section>
+
+      <div className="dock">
+        <GiftStrip state={{ tree, error: readError, lastOk, fixture: FIXTURE }} onRetry={refresh} chainName={rt.chain.name} />
+        {!open && <div className="dock-actions">
+          <button ref={openBtnRef} className="btn btn-primary" aria-controls="panel" aria-expanded={false} onClick={() => openPanel("hang")} data-testid="open-panel">
+            {draft.slot != null ? `Continue: slot ${draft.slot}` : "Hang an ornament"}
+          </button>
+          <button className="btn" aria-controls="panel" aria-expanded={false} onClick={() => openPanel(tab === "hang" ? "find" : tab)}>{tab === "hang" ? "Find" : TAB_TITLES[tab].split(" ")[0]}</button>
+        </div>}
+      </div>
     </div>
+  );
+}
+
+function reasonFor(conds: [boolean, string][]) { return conds.find(([bad]) => bad)?.[1] ?? null; }
+
+/** One line about the incoming referrer, from the contract's eligibility rule. */
+export function refStatusText(ref: string, check: RefCheck | null, fixture = FIXTURE): { text: string; tone: "ok" | "warn" | "muted" } {
+  if (!ref) return { text: "No referrer. 85% of the price goes to the gift pool.", tone: "muted" };
+  if (!validAddress(ref)) return { text: "Not a valid address. Remove it or enter a full 0x address.", tone: "warn" };
+  if (fixture) return { text: "Fixture view: referrers are not checked.", tone: "muted" };
+  if (!check) return { text: "Checking whether this referrer owns an ornament…", tone: "muted" };
+  switch (check.status) {
+    case "eligible": return { text: `Eligible: owns ${check.owned} ornament${check.owned === 1 ? "" : "s"}. They receive 25%; the gift pool 60%.`, tone: "ok" };
+    case "self": return { text: "That is your own address. Self-referral is invalid, so 85% would go to gifts.", tone: "warn" };
+    case "no-ornament": return { text: "Not eligible yet: this address owns no ornament. Its 25% would go to the gift pool.", tone: "warn" };
+    case "error": return { text: "Couldn’t check this referrer. It is checked again before signing.", tone: "warn" };
+  }
+}
+
+function HangPanel(p: {
+  rt: Runtime; tree: TreeState | null; slots: LoadedSlots | null; ready: boolean; isConnected: boolean; wrongChain: boolean; slotVerified: boolean;
+  draft: Draft; setDraft: (d: Partial<Draft>) => void; taken: boolean; startPicking: () => void; picking: boolean; focus: (n: number) => void;
+  refCheck: RefCheck | null; badRef: string | null; busy: boolean; address?: Address; client: PublicClient; run: (r: TxRequest) => Promise<void>;
+}) {
+  const { draft, setDraft } = p;
+  const [slotText, setSlotText] = useState(draft.slot != null ? String(draft.slot) : "");
+  const [refText, setRefText] = useState(draft.ref);
+  useEffect(() => { setSlotText((t) => (draft.slot != null ? String(draft.slot) : parseSlot(t) != null ? "" : t)); }, [draft.slot]);
+  useEffect(() => { setRefText(draft.ref); }, [draft.ref]);
+  const typed = parseSlot(slotText);
+  const slotBad = slotText.trim() !== "" && typed == null;
+  const bytes = utf8Bytes(draft.wish);
+  const price = p.tree?.prices[draft.kind - 1];
+  const kindInfo = KINDS[draft.kind - 1];
+  const refBad = draft.ref !== "" && !validAddress(draft.ref);
+  const refEligible = p.refCheck?.status === "eligible";
+  const refLine = refStatusText(draft.ref, p.refCheck);
+  const [checkErr, setCheckErr] = useState("");
+  const [raceMsg, setRaceMsg] = useState("");
+
+  const releaseClosed = !canDispatch("buy", FIXTURE);
+  const reason = reasonFor([
+    [!p.isConnected, "Connect a wallet to buy."],
+    [p.wrongChain, `Switch your wallet to ${p.rt.chain.name}.`],
+    [!p.slotVerified, "This site's slot file does not match the contract's slot commitment, so purchases stay off."],
+    [draft.slot == null, "Choose a branch on the tree."],
+    [p.taken, "That branch is taken. Choose another."],
+    [bytes > 280, "Shorten the wish to 280 bytes or less."],
+    [refBad, "The referrer must be a full 0x address, or remove it."],
+    [!p.ready, "Waiting for the wallet…"],
+  ]);
+
+  // One availability check at a time; any change to what the purchase would send invalidates it.
+  const [checking, setChecking] = useState(false);
+  const checkSeq = useRef(0);
+  const inFlight = useRef(false);
+  const invalidateCheck = () => { checkSeq.current++; inFlight.current = false; setChecking(false); };
+  useEffect(() => invalidateCheck, [draft.slot, draft.kind, draft.color, draft.wish, draft.ref]);
+  const latest = useRef({ draft, reason, busy: p.busy, run: p.run });
+  latest.current = { draft, reason, busy: p.busy, run: p.run };
+
+  const buy = async () => {
+    const slot = draft.slot;
+    if (releaseClosed || inFlight.current || checking || p.busy || reason || slot == null || price == null) return;
+    const req = { ...draft };
+    const seq = ++checkSeq.current;
+    inFlight.current = true; setCheckErr(""); setRaceMsg(""); setChecking(true);
+    // read the slot and the referrer again right before signing
+    let fresh: readonly [Address];
+    let refNow: RefCheck | null = null;
+    try {
+      fresh = (await p.client.readContract({ address: p.rt.address, abi: p.rt.abi, functionName: "ornaments", args: [slot] } as never)) as readonly [Address];
+      if (req.ref) refNow = await checkReferrer(p.client, p.rt, req.ref as Address, p.address);
+    } catch { if (seq === checkSeq.current) { inFlight.current = false; setChecking(false); setCheckErr("Could not check this branch. Try again."); } return; }
+    const now = latest.current;
+    if (seq !== checkSeq.current) return;
+    inFlight.current = false; setChecking(false);
+    if (now.reason || now.busy || JSON.stringify(now.draft) !== JSON.stringify(req)) return;
+    if (fresh[0] !== ZERO) { setRaceMsg("Someone just took this branch. Choose another."); return; }
+    if (refNow && refNow.status !== "eligible" && refEligible) { setRaceMsg("Your referrer is no longer eligible, so their 25% would go to gifts. Remove them or press Buy again."); return; }
+    await now.run({ label: `Buy ${kindInfo.name.toLowerCase()} for slot ${slot}`, functionName: "buy", args: [slot, req.kind, hexToColor(req.color), req.wish, req.ref === "" ? ZERO : req.ref], value: price });
+  };
+
+  const giftShare = refEligible ? 60 : 85;
+  return (
+    <section aria-label="Hang an ornament" className="hang">
+      <fieldset className="kinds">
+        <legend>Ornament</legend>
+        <div className="kind-grid">
+          {KINDS.map((k) => (
+            <label key={k.kind} className={draft.kind === k.kind ? "kind on" : "kind"} data-testid={`kind-${k.kind}`}>
+              <input type="radio" name="kind" value={k.kind} checked={draft.kind === k.kind} onChange={() => setDraft({ kind: k.kind })} className="sr-only" />
+              <OrnamentIcon kind={k.kind} color={draft.color} size={40} />
+              <span className="kind-name">{k.name}</span>
+              <span className="kind-price num">{k.eth} ETH</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <fieldset className="colors">
+        <legend>Colour</legend>
+        <div className="swatches">
+          {SWATCHES.map(([hex, name]) => (
+            <label key={hex} className={draft.color === hex ? "sw on" : "sw"} title={name}>
+              <input type="radio" name="color" value={hex} checked={draft.color === hex} onChange={() => setDraft({ color: hex })} className="sr-only" />
+              <span className="sw-dot" style={{ background: hex }} aria-hidden="true" /><span className="sr-only">{name}</span>
+            </label>
+          ))}
+          <label className="sw custom" title="Custom colour"><span className="sr-only">Custom colour</span>
+            <input type="color" value={draft.color} onChange={(e) => setDraft({ color: e.target.value })} />
+          </label>
+        </div>
+      </fieldset>
+
+      <div className="branch">
+        <span className="field-label">Branch</span>
+        {draft.slot == null
+          ? <button className="btn wide" onClick={p.startPicking} disabled={!p.slots || p.picking} data-testid="choose-branch">{p.picking ? "Choosing on the tree…" : "Choose a branch on the tree"}</button>
+          : <div className="branch-row">
+              <button className="link" onClick={() => p.focus(draft.slot!)}>Slot {draft.slot}</button>
+              <span className={p.taken ? "hint warn" : "hint"} role="status">{p.taken ? "taken, choose another" : p.tree ? "free, preview on the tree" : "selected"}</span>
+              <span className="branch-actions">
+                <button className="btn btn-small" onClick={p.startPicking} disabled={!p.slots || p.picking}>Change</button>
+                <button className="btn btn-small btn-ghost" onClick={() => setDraft({ slot: null })} aria-label="Clear the chosen branch">Clear</button>
+              </span>
+            </div>}
+      </div>
+
+      <label className="wish-field"><span className="label-line">Wish <span className="hint">optional, public forever, {bytes}/280 bytes</span></span>
+        <textarea rows={2} value={draft.wish} onChange={(e) => setDraft({ wish: e.target.value })} placeholder="May everyone get home safe this winter" aria-invalid={bytes > 280} enterKeyHint="done" />
+      </label>
+
+      <div className={`ref-line ${refLine.tone}`} data-testid="ref-line">
+        {draft.ref && validAddress(draft.ref) ? <>Referred by <span className="mono">{short(draft.ref)}</span>. </> : null}
+        <span role="status">{p.badRef && !draft.ref ? `The link's referrer “${p.badRef.slice(0, 20)}” is not an address and was ignored. ` : ""}{refLine.text}</span>
+        {draft.ref && <> <button className="link" onClick={() => setDraft({ ref: "" })} data-testid="remove-ref">Remove</button></>}
+      </div>
+
+      <details className="advanced">
+        <summary>Advanced: slot number and referrer</summary>
+        <label>Slot number
+          <input inputMode="numeric" value={slotText} placeholder="0–9999" aria-invalid={slotBad} enterKeyHint="done" data-testid="slot-input" onChange={(e) => {
+            invalidateCheck(); setSlotText(e.target.value); setRaceMsg(""); setCheckErr("");
+            const n = parseSlot(e.target.value);
+            setDraft({ slot: n });
+            if (n != null) p.focus(n);
+          }} />
+        </label>
+        {slotBad && <p className="note err" role="alert">Enter a slot from 0 to 9999.</p>}
+        <label>Referrer address <span className="hint">must already own an ornament; not you</span>
+          <input value={refText} onChange={(e) => { const v = e.target.value.trim(); setRefText(v); if (v === "" || validAddress(v)) setDraft({ ref: v }); }}
+            placeholder="0x…" spellCheck={false} autoCapitalize="off" autoComplete="off" aria-invalid={refText !== "" && !validAddress(refText)} data-testid="ref-input" />
+        </label>
+        {refText !== "" && !validAddress(refText) && <p className="note err" role="alert">Enter a full 0x address (42 characters).</p>}
+      </details>
+
+      <section className="summary" aria-label="Summary">
+        <h3>Summary</h3>
+        <dl className="facts">
+          <dt>Ornament</dt><dd>{kindInfo.name} <span className="swatch" style={{ background: draft.color }} /> <span className="mono">{draft.color}</span></dd>
+          <dt>Branch</dt><dd>{draft.slot == null ? "Not chosen" : `Slot ${draft.slot}`}</dd>
+          <dt>Wish</dt><dd className="clip">{draft.wish.trim() ? draft.wish : "None"}</dd>
+          <dt>Referrer</dt><dd>{draft.ref && validAddress(draft.ref) ? `${short(draft.ref)}${refEligible ? " (eligible)" : " (not credited)"}` : "None"}</dd>
+          <dt>Price</dt><dd><strong className="num">{price == null ? `${kindInfo.eth} ETH` : formatEth(price)}</strong> plus gas, {p.rt.chain.name} test ETH</dd>
+          <dt>Gift pool gets</dt><dd className="num">{giftShare}%{price != null ? ` (${formatEth((price * BigInt(giftShare)) / 100n)})` : ""}</dd>
+        </dl>
+        {checkErr ? <p id="buy-note" className="note flush err" role="alert">{checkErr}</p>
+          : <p id="buy-note" className="note flush" role="status">{checking ? "Checking the branch and referrer…" : releaseClosed ? RELEASE_CLOSED_BUY_NOTE : raceMsg || reason || "Your address, ornament and wish are public and permanent."}</p>}
+        <button className="btn btn-primary wide" disabled={releaseClosed || !!reason || p.busy || checking} onClick={buy} aria-describedby="buy-note" data-testid="buy">
+          {releaseClosed ? "Sales closed" : `Buy for ${price == null ? `${kindInfo.eth} ETH` : formatEth(price)}`}
+        </button>
+      </section>
+    </section>
+  );
+}
+
+function ReferPanel({ rt, client, tree, acct, address, draft, setDraft, refCheck }: {
+  rt: Runtime; client: PublicClient; tree: TreeState | null; acct: AccountState | null; address?: Address; draft: Draft; setDraft: (d: Partial<Draft>) => void; refCheck: RefCheck | null;
+}) {
+  const [copied, setCopied] = useState("");
+  const [earn, setEarn] = useState<{ total: bigint; count: number; toBlock: bigint } | null>(null);
+  const [earnErr, setEarnErr] = useState("");
+  const link = address ? referralLink(address) : "";
+  const block = tree?.blockNumber;
+  const prices = tree?.prices;
+  useEffect(() => {
+    setEarn(null); setEarnErr("");
+    if (FIXTURE || !address || block == null || !prices) return;
+    let live = true;
+    readReferralEarnings(client, rt, address, prices, block).then((r) => { if (live) setEarn(r); }).catch((e) => { if (live) setEarnErr(explainError(e)); });
+    return () => { live = false; };
+  }, [client, rt, address, block, prices]);
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); setCopied("Link copied."); }
+    catch { setCopied("Copy failed. Select the link and copy it."); }
+  };
+  const share = async () => {
+    try { await navigator.share({ title: "IMD Christmas Tree", text: "Hang an ornament with a wish on the shared tree.", url: link }); setCopied(""); }
+    catch (e) { if ((e as Error).name !== "AbortError") await copy(); }
+  };
+  const incoming = refStatusText(draft.ref, refCheck);
+  return (
+    <section aria-label="Referrals" className="refer">
+      {!address ? <p className="note">Connect a wallet to get your referral link.</p> : <>
+        <label>My referral link
+          <input readOnly value={link} onFocus={(e) => e.currentTarget.select()} className="mono" data-testid="my-ref-link" />
+        </label>
+        <div className="row-gap">
+          <button className="btn btn-primary" onClick={copy} data-testid="copy-ref">Copy</button>
+          {typeof navigator !== "undefined" && "share" in navigator && <button className="btn" onClick={share}>Share</button>}
+          <span className="note flush" role="status">{copied}</span>
+        </div>
+        <p className={acct && acct.slots.length > 0 ? "note ok" : "note"} data-testid="ref-eligibility">
+          {!acct ? "Checking your eligibility…" : acct.slots.length > 0
+            ? `Eligible: you own ${acct.slots.length} ornament${acct.slots.length === 1 ? "" : "s"}. Purchases through your link credit you 25%.`
+            : "Not eligible yet: you need to own an ornament first. Until then, purchases through your link send the 25% to the gift pool."}
+        </p>
+        <h3>Earnings</h3>
+        <dl className="facts">
+          <dt>Referral earnings</dt><dd className="num" data-testid="ref-earnings">{earnErr ? <span className="warn">Couldn’t read: {earnErr}</span> : earn ? `${formatEth(earn.total, 18)} from ${earn.count} purchase${earn.count === 1 ? "" : "s"}` : "Reading…"}</dd>
+          <dt>Claimable now</dt><dd className="num">{acct ? formatEth(acct.claimable, 18) : "Reading…"}</dd>
+        </dl>
+        <p className="hint">Referral earnings count only the 25% credits from purchases that named you, up to the confirmed block. Claimable now is your whole personal credit: referrals, any winnings and credited refunds, minus what you already claimed.</p>
+      </>}
+      <h3>Who referred you</h3>
+      <p className={`note ${incoming.tone}`}>{draft.ref && validAddress(draft.ref) ? <>Referrer <span className="mono">{short(draft.ref)}</span>. </> : null}{incoming.text}</p>
+      {draft.ref && <button className="btn btn-small" onClick={() => setDraft({ ref: "" })}>Remove referrer</button>}
+      <p className="hint">To change it, open Hang, then Advanced, and enter another address. It is checked again right before you sign.</p>
+    </section>
   );
 }
 
@@ -310,124 +666,6 @@ function TxStatus({ tx, rt, onClose, busy }: { tx: TxPhase; rt: Runtime; onClose
   );
 }
 
-function reasonFor(conds: [boolean, string][]) { return conds.find(([bad]) => bad)?.[1] ?? null; }
-
-function HangForm(p: {
-  rt: Runtime; tree: TreeState | null; slots: LoadedSlots | null; ready: boolean; isConnected: boolean; wrongChain: boolean; slotVerified: boolean;
-  selected: number | null; setSelected: (n: number) => void; clearSelected: () => void; bySlot: Map<number, Ornament>; busy: boolean; address?: Address; client: PublicClient;
-  scene: React.MutableRefObject<TreeScene | null>; run: (r: TxRequest) => Promise<void>;
-}) {
-  const [kind, setKind] = useState(1);
-  const [color, setColor] = useState("#c8102e");
-  const [wish, setWish] = useState("");
-  const [ref, setRef] = useState(() => new URLSearchParams(location.search).get("ref") ?? "");
-  const [picking, setPicking] = useState(false);
-  const [slotText, setSlotText] = useState("");
-  const slot = p.selected;
-  const typed = parseSlot(slotText);
-  const slotBad = slotText.trim() !== "" && typed == null;
-  const bytes = utf8Bytes(wish);
-  const price = p.tree?.prices[kind - 1];
-  const taken = slot != null && p.bySlot.has(slot);
-  const refBad = ref !== "" && !validAddress(ref);
-
-  useEffect(() => {
-    const scene = p.scene.current;
-    scene?.setPickEmpty(picking);
-    return () => scene?.setPickEmpty(false);
-  }, [picking]);
-  useEffect(() => {
-    const scene = p.scene.current;
-    scene?.setPreview(slot != null && !taken ? slot : null, kind, hexToColor(color));
-    return () => scene?.setPreview(null, kind, 0);
-  }, [slot, kind, color, taken, p.slots]);
-  // the visible field and the selection always agree: a pick fills the field, clearing the pick clears a valid field
-  useEffect(() => { if (slot != null) setSlotText(String(slot)); else setSlotText((t) => (parseSlot(t) != null ? "" : t)); }, [slot]);
-  const [checkErr, setCheckErr] = useState("");
-
-  const releaseClosed = !canDispatch("buy", FIXTURE);
-  const reason = reasonFor([
-    [!p.isConnected, "Connect a wallet to buy."],
-    [p.wrongChain, `Switch your wallet to ${p.rt.chain.name}.`],
-    [!p.slotVerified, "This site's slot file does not match the contract's slot commitment, so purchases stay off."],
-    [slotBad, "Enter a slot from 0 to 9999."],
-    [slot == null || typed !== slot, "Pick a slot on the tree or type its number."],
-    [taken, "That slot is taken. Pick another."],
-    [bytes > 280, "Shorten the wish to 280 bytes or less."],
-    [refBad, "The referrer must be a full 0x address, or leave it empty."],
-    [!p.ready, "Waiting for the wallet…"],
-  ]);
-
-  // One availability check at a time. Any change to the slot field, the selection or anything else
-  // the purchase would send (or leaving this tab) invalidates the check in flight, so its answer can
-  // never open the wallet for a request the buyer no longer sees.
-  const [checking, setChecking] = useState(false);
-  const checkSeq = useRef(0);
-  const inFlight = useRef(false); // synchronous guard: a double click lands before the re-render
-  const invalidateCheck = () => { checkSeq.current++; inFlight.current = false; setChecking(false); };
-  useEffect(() => invalidateCheck, [slot, slotText, kind, color, wish, ref]);
-  const latest = useRef({ slot, slotText, kind, color, wish, ref, reason, busy: p.busy, run: p.run });
-  latest.current = { slot, slotText, kind, color, wish, ref, reason, busy: p.busy, run: p.run };
-
-  const buy = async () => {
-    // the field is the source: buy only the slot the buyer can see, and only when it is the selection
-    if (releaseClosed || inFlight.current || checking || p.busy || reason || slot == null || price == null || parseSlot(slotText) !== slot || p.bySlot.has(slot)) return;
-    const req = { slot, slotText, kind, color, wish, ref };
-    const seq = ++checkSeq.current;
-    inFlight.current = true; setCheckErr(""); setRaceMsg(""); setChecking(true);
-    // read the slot again right before signing: another buyer may have taken it
-    let fresh: readonly [Address];
-    try { fresh = (await p.client.readContract({ address: p.rt.address, abi: p.rt.abi, functionName: "ornaments", args: [slot] } as never)) as readonly [Address]; }
-    catch { if (seq === checkSeq.current) { inFlight.current = false; setChecking(false); setCheckErr("Could not check this slot. Try again."); } return; }
-    // the form changed while the read was out: this answer is for a request nobody is making now
-    const now = latest.current;
-    if (seq !== checkSeq.current) return;
-    inFlight.current = false; setChecking(false);
-    if (now.reason || now.busy || now.slot !== req.slot || now.slotText !== req.slotText || parseSlot(now.slotText) !== req.slot || now.kind !== req.kind
-      || now.color !== req.color || now.wish !== req.wish || now.ref !== req.ref) return;
-    if (fresh[0] !== ZERO) { alertSlot(); return; }
-    await now.run({ label: `Buy ${KINDS[req.kind - 1].name.toLowerCase()} for slot ${req.slot}`, functionName: "buy", args: [req.slot, req.kind, hexToColor(req.color), req.wish, req.ref === "" ? ZERO : req.ref], value: price });
-  };
-  const [raceMsg, setRaceMsg] = useState("");
-  const alertSlot = () => setRaceMsg("Someone just took this slot. Pick another.");
-
-  return (
-    <section aria-labelledby="hang-h">
-      <h2 id="hang-h" className="sr-only">Hang an ornament</h2>
-      <div className="grid-hang">
-        <label>Type
-          <select value={kind} onChange={(e) => setKind(Number(e.target.value))}>
-            {KINDS.map((k) => <option key={k.kind} value={k.kind}>{k.name}, {k.eth} ETH</option>)}
-          </select>
-        </label>
-        <label>Color<input type="color" value={color} onChange={(e) => setColor(e.target.value)} /></label>
-        <label>Slot
-          <input inputMode="numeric" value={slotText} placeholder="0–9999" aria-invalid={slotBad} aria-describedby="buy-note" onChange={(e) => {
-            invalidateCheck(); setSlotText(e.target.value); setRaceMsg(""); setCheckErr("");
-            const n = parseSlot(e.target.value);
-            if (n == null) p.clearSelected(); else p.setSelected(n);
-          }} />
-        </label>
-      </div>
-      <label><span className="label-line">Wish <span className="hint">optional, {bytes}/280 bytes</span></span>
-        <textarea rows={2} value={wish} onChange={(e) => setWish(e.target.value)} placeholder="May everyone get home safe this winter" aria-invalid={bytes > 280} />
-      </label>
-      {/* the reason sits directly above Buy, so a phone shows both together on the first screen */}
-      {checkErr ? <p id="buy-note" className="note flush err" role="alert">{checkErr}</p>
-        : <p id="buy-note" className="note flush" role="status">{checking ? "Checking slot availability…" : releaseClosed ? RELEASE_CLOSED_BUY_NOTE : raceMsg || reason || "Gas is extra. Your address, ornament and wish are public and permanent."}</p>}
-      <button className="btn btn-primary wide" disabled={releaseClosed || !!reason || p.busy || checking} onClick={buy} aria-describedby="buy-note">
-        Buy for {price == null ? `${KINDS[kind - 1].eth} ETH` : formatEth(price)}
-      </button>
-      <button className="btn btn-ghost" aria-pressed={picking} onClick={() => setPicking(!picking)} disabled={!p.slots}>{picking ? "Done picking" : "Pick a free slot on the tree"}</button>
-      {slot != null && <p className="hint" role="status">Slot {slot} is {taken ? "occupied" : p.tree ? "available in this view" : "selected"}.</p>}
-      <label>Referrer <span className="hint">optional; must already own an ornament</span>
-        <input value={ref} onChange={(e) => setRef(e.target.value.trim())} placeholder="0x…" spellCheck={false} aria-invalid={refBad} />
-      </label>
-      <p className="hint">Split: 60% gifts, 25% eligible referrer, 10% founder, 5% operations. No eligible referrer: 85% gifts.</p>
-    </section>
-  );
-}
-
 function FindPanel({ tree, acct, isConnected, go }: { tree: TreeState | null; acct: AccountState | null; isConnected: boolean; go: (n: number) => void }) {
   const [q, setQ] = useState("");
   const results = useMemo(() => {
@@ -438,7 +676,7 @@ function FindPanel({ tree, acct, isConnected, go }: { tree: TreeState | null; ac
   }, [tree, q]);
   return (
     <section aria-labelledby="find-h">
-      <h2 id="find-h">Find an ornament</h2>
+      <h2 className="sr-only" id="find-h">Find an ornament</h2>
       <label>Slot number, owner address or wish text<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="1234" /></label>
       {q && <p className="hint" role="status">{results.length} found</p>}
       <ul className="list">{results.map((o) => <li key={o.slot}><button className="link" onClick={() => go(o.slot)}>Slot {o.slot}</button> {KINDS[o.kind - 1]?.name} · {short(o.owner)}</li>)}</ul>
@@ -451,8 +689,7 @@ function FindPanel({ tree, acct, isConnected, go }: { tree: TreeState | null; ac
   );
 }
 
-function WishPanel({ tree, acct, ready, busy, run }: { tree: TreeState | null; acct: AccountState | null; ready: boolean; busy: boolean; run: (r: TxRequest) => Promise<void> }) {
-  const [wish, setWish] = useState("");
+function WishPanel({ tree, acct, ready, busy, run, wish, setWish }: { tree: TreeState | null; acct: AccountState | null; ready: boolean; busy: boolean; run: (r: TxRequest) => Promise<void>; wish: string; setWish: (w: string) => void }) {
   const bytes = utf8Bytes(wish);
   const reason = reasonFor([
     [!canDispatch("submitWish", FIXTURE), RELEASE_CLOSED_NOTE],
@@ -463,7 +700,7 @@ function WishPanel({ tree, acct, ready, busy, run }: { tree: TreeState | null; a
   ]);
   return (
     <section aria-labelledby="wish-h">
-      <h2 id="wish-h">Enter a free wish</h2>
+      <h2 className="sr-only" id="wish-h">Enter a free wish</h2>
       <p>No ETH, just gas. One judged wish per address, free or paid; both are equally eligible. {tree && <>Entries so far: <span className="num">{tree.wishCount.toString()}</span>.</>}</p>
       <label>Wish <span className="hint">{bytes}/280 bytes</span><textarea rows={3} value={wish} onChange={(e) => setWish(e.target.value)} aria-invalid={bytes > 280} /></label>
       <button className="btn btn-primary wide" disabled={!!reason || busy} onClick={() => run({ label: "Enter free wish", functionName: "submitWish", args: [wish] })}>Enter wish</button>
@@ -473,8 +710,8 @@ function WishPanel({ tree, acct, ready, busy, run }: { tree: TreeState | null; a
 }
 
 function AccountPanel({ tree, acct, ready, isConnected, busy, run }: { tree: TreeState | null; acct: AccountState | null; ready: boolean; isConnected: boolean; busy: boolean; run: (r: TxRequest) => Promise<void> }) {
-  if (!isConnected) return <section><h2>Your balances</h2><p className="note">Connect a wallet to see claimable credit and refunds.</p></section>;
-  if (!acct || !tree) return <section><h2>Your balances</h2><p className="note">Reading…</p></section>;
+  if (!isConnected) return <section><h2 className="sr-only">Your balances</h2><p className="note">Connect a wallet to see claimable credit and refunds.</p></section>;
+  if (!acct || !tree) return <section><h2 className="sr-only">Your balances</h2><p className="note">Reading…</p></section>;
   const { refundable: refundableNow, contingent } = refundAmounts(tree, acct.contribution);
   const refundReason = reasonFor([
     [tree.outcome === 1, "The gift pool was settled. Gift refunds are closed."],
@@ -483,7 +720,7 @@ function AccountPanel({ tree, acct, ready, isConnected, busy, run }: { tree: Tre
   ]);
   return (
     <section aria-labelledby="acct-h" className="account-balances">
-      <h2 id="acct-h">Your balances</h2>
+      <h2 className="sr-only" id="acct-h">Your balances</h2>
       <p className="hint">Read at block {tree.blockNumber.toString()}.</p>
       <dl className="facts">
         <dt>Wallet</dt><dd className="num">{formatEth(acct.balance, 18)}</dd>
@@ -504,13 +741,13 @@ function AccountPanel({ tree, acct, ready, isConnected, busy, run }: { tree: Tre
 const unset = (label: string) => <span className="unset">{label}</span>;
 
 function RulesPanel({ rt, tree, slots, slotVerified }: { rt: Runtime; tree: TreeState | null; slots: LoadedSlots | null; slotVerified: boolean }) {
-  if (!tree) return <section><h2>Rules and configuration</h2><p className="note">Reading…</p></section>;
+  if (!tree) return <section><h2 className="sr-only">Rules and configuration</h2><p className="note">Reading…</p></section>;
   const outcome = ["Pending", "Settled", "Refunding"][tree.outcome] ?? String(tree.outcome);
   const shareSum = tree.shares.reduce((a, b) => a + b, 0);
   const reserved = tree.treasury + tree.totalClaimable;
   return (
     <section aria-labelledby="rules-h">
-      <h2 id="rules-h">Rules and configuration</h2>
+      <h2 className="sr-only" id="rules-h">Rules and configuration</h2>
       <p>V1 state at block {tree.blockNumber.toString()} ({formatUtc(tree.blockTime)}). {tree.launched ? "Entry and judging terms were frozen by launch." : "The owner may configure the entry and judging terms before launch."} Ownership can transfer; the fee beneficiary is immutable.</p>
       <p>{RELEASE_CLOSED} Owner approval of the published terms is pending for this release.</p>
 
@@ -563,7 +800,7 @@ function SetupPanel({ tree, ready, busy, run, isOwner, isPending, isJudge }: { t
   const judging = tree.launched && tree.blockTime >= tree.deadline && tree.outcome === 0;
   return (
     <section aria-labelledby="roles-h">
-      <h2 id="roles-h">Contract roles</h2>
+      <h2 className="sr-only" id="roles-h">Contract roles</h2>
       {isPending && <><h3>Ownership offer</h3><button className="btn btn-primary wide" disabled={off} onClick={() => run({ label: "Accept ownership", functionName: "acceptOwnership" })}>Accept ownership</button></>}
       {isOwner && <>
         <h3>Owner</h3>
@@ -612,7 +849,7 @@ function ExportPanel({ rt, client, tree }: { rt: Runtime; client: PublicClient; 
   };
   return (
     <section aria-labelledby="export-h">
-      <h2 id="export-h">Export wishes for judging</h2>
+      <h2 className="sr-only" id="export-h">Export wishes for judging</h2>
       <p>Downloads every judged wish ID and text, free and paid, at the confirmed block, with chain, contract, block hash and policy digest. No purchase or referral data is included. Submit it by hand at <a href="https://explorer.imd.fun/launch" target="_blank" rel="noreferrer">explorer.imd.fun/launch</a> with the frozen rubric.</p>
       {tree && !(tree.deadline > 0n && tree.blockTime >= tree.deadline) && <p className="note">The deadline has not passed, so this would be a preview, not the judging snapshot.</p>}
       <button className="btn btn-primary wide" disabled={!tree} onClick={make}>Download wish export</button>

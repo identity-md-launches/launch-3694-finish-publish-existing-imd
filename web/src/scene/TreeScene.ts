@@ -11,7 +11,8 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { pickScreen, pickSlot, type SlotFile } from "./slots";
+import { hiddenByTrunk, pickScreen, pickSlot, type SlotFile } from "./slots";
+import { kindGeometries, kindMaterial, S } from "./ornaments";
 import { buildCourtyard } from "./courtyard";
 import { FrogTroupe } from "./frogs";
 
@@ -22,8 +23,6 @@ const TREE_TOP = 11.55, TREE_R = 3.1, TARGET_Y = TREE_TOP / 2;
 export interface SceneOrnament { slot: number; kind: number; color: number }
 export interface SceneStats { drawCalls: number; triangles: number; lod: number }
 
-const S = 0.028; // ornament base radius in model units
-
 function starShape(outer: number, inner: number, points = 5) {
   const s = new THREE.Shape();
   for (let i = 0; i <= points * 2; i++) {
@@ -32,44 +31,6 @@ function starShape(outer: number, inner: number, points = 5) {
     if (i === 0) s.moveTo(x, y); else s.lineTo(x, y);
   }
   return s;
-}
-
-/** Geometry per kind 1-7 at two detail levels: [near, far]. */
-function kindGeometries(kind: number): [THREE.BufferGeometry, THREE.BufferGeometry] {
-  switch (kind) {
-    case 1: return [new THREE.SphereGeometry(S, 20, 14), new THREE.SphereGeometry(S, 8, 6)];
-    case 2: {
-      const g = (d: number) => new THREE.ExtrudeGeometry(starShape(S * 1.25, S * 0.45, 6), { depth: S * 0.25, bevelEnabled: d > 0, bevelSize: S * 0.08, bevelThickness: S * 0.08, bevelSegments: d }).center();
-      return [g(2), g(0)];
-    }
-    case 3: {
-      const pts = [[0, -1], [0.95, -0.95], [0.85, -0.6], [0.6, 0.1], [0.5, 0.6], [0.3, 0.95], [0, 1]].map(([x, y]) => new THREE.Vector2(x * S * 1.1, y * S * 1.1));
-      return [new THREE.LatheGeometry(pts, 20), new THREE.LatheGeometry(pts, 7)];
-    }
-    case 4: return [new THREE.BoxGeometry(S * 1.6, S * 1.6, S * 1.6, 1, 1, 1), new THREE.BoxGeometry(S * 1.6, S * 1.6, S * 1.6)];
-    case 5: {
-      const near = new THREE.SphereGeometry(S * 1.1, 18, 12); near.scale(1.15, 0.9, 1);
-      const far = new THREE.SphereGeometry(S * 1.1, 8, 6); far.scale(1.15, 0.9, 1);
-      return [near, far];
-    }
-    case 6: return [new THREE.TorusGeometry(S, S * 0.22, 8, 20), new THREE.TorusGeometry(S, S * 0.22, 4, 8)];
-    default: {
-      const g = (d: number) => new THREE.ExtrudeGeometry(starShape(S * 1.4, S * 0.6), { depth: S * 0.35, bevelEnabled: d > 0, bevelSize: S * 0.08, bevelThickness: S * 0.08, bevelSegments: d }).center();
-      return [g(2), g(0)];
-    }
-  }
-}
-
-function kindMaterial(kind: number) {
-  const base = { color: 0xffffff, envMapIntensity: 1.4 };
-  switch (kind) {
-    case 2: return new THREE.MeshPhysicalMaterial({ ...base, metalness: 0.1, roughness: 0.15, transmission: 0, clearcoat: 1 });
-    case 4: return new THREE.MeshStandardMaterial({ ...base, metalness: 0.2, roughness: 0.45 });
-    case 5: return new THREE.MeshStandardMaterial({ ...base, metalness: 0.15, roughness: 0.35 });
-    case 6: return new THREE.MeshStandardMaterial({ ...base, metalness: 0.3, roughness: 0.3, emissive: 0xffc46b, emissiveIntensity: 0.9 });
-    case 7: return new THREE.MeshStandardMaterial({ ...base, metalness: 1, roughness: 0.18, emissive: 0x3a2a00, emissiveIntensity: 0.4 });
-    default: return new THREE.MeshStandardMaterial({ ...base, metalness: 0.95, roughness: 0.12 });
-  }
 }
 
 export class TreeScene {
@@ -97,7 +58,11 @@ export class TreeScene {
   private clock = 0;
   onRendered: (count: number) => void = () => {};
   private markers: THREE.InstancedMesh | null = null;
-  private preview: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
+  /** The unbought ornament being previewed: the same geometry and material path as a confirmed one. */
+  private preview: THREE.InstancedMesh | null = null;
+  /** LOD0 woody geometry (stem and branches, the glTF "Trunk" mesh) used to hide slots behind wood. */
+  private wood: THREE.Mesh | null = null;
+  private woodRay = new THREE.Raycaster();
   private highlight: THREE.Mesh;
   private snow: THREE.Points;
   private slots: SlotFile | null = null;
@@ -202,7 +167,10 @@ export class TreeScene {
           mat.side = THREE.DoubleSide; mat.alphaTest = this.needleAlphaTest(); mat.color.setRGB(0.43, 0.74, 0.35);
           this.needleMaterials.push(mat);
         }
-        if (m.name.includes("Trunk")) mat.color.setRGB(0.85, 0.72, 0.6); // keep the bark brown under the green light
+        if (m.name.includes("Trunk")) {
+          mat.color.setRGB(0.85, 0.72, 0.6); // keep the bark brown under the green light
+          if (dist === 0) this.wood = m;
+        }
         mat.envMapIntensity = 0.45;
         m.raycast = () => {}; // picking uses the slot file, never the render meshes
       });
@@ -344,10 +312,10 @@ export class TreeScene {
    * Tell the scene which part of the canvas is not covered by the header and the panel. A focused
    * slot is projected into the centre of that area and framed to fit its height.
    */
-  setObstructions(headerBottom: number, panel: { left: number; top: number; width: number } | null) {
+  setObstructions(headerBottom: number, panel: { left: number; top: number; width: number } | null, bottomInset = 0) {
     const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight;
-    let x1 = w, y1 = h;
-    if (panel && panel.width > 0) { if (panel.width >= w * 0.6) y1 = Math.max(headerBottom + 80, panel.top); else x1 = Math.max(80, panel.left); }
+    let x1 = w, y1 = Math.max(headerBottom + 80, h - bottomInset);
+    if (panel && panel.width > 0) { if (panel.width >= w * 0.6) y1 = Math.min(y1, Math.max(headerBottom + 80, panel.top)); else x1 = Math.max(80, panel.left); }
     this.visible = { x0: 0, y0: Math.max(0, headerBottom), x1, y1 };
     this.applyViewOffset();
     if (!this.focused) this.setView(this.view, false);
@@ -375,20 +343,27 @@ export class TreeScene {
     if (this.preview) {
       this.scene.remove(this.preview);
       this.preview.geometry.dispose();
-      this.preview.material.dispose();
+      (this.preview.material as THREE.Material).dispose();
+      this.preview.dispose();
       this.preview = null;
     }
     if (slot == null || !this.slots) return;
     const r = this.slots.slots[slot];
-    const mat = kindMaterial(kind); mat.color.setHex(color).convertSRGBToLinear();
-    mat.emissive = new THREE.Color(0x705010); mat.emissiveIntensity = 0.6;
+    // one instance of the confirmed kind's near geometry and material, slightly lit so it reads as a preview
     const [near, far] = kindGeometries(kind);
-    if (far !== near) far.dispose();
-    this.preview = new THREE.Mesh(near, mat);
-    this.preview.position.set(r[3], r[4], r[5]); this.preview.rotation.set(r[6], r[7], r[8]);
-    this.preview.scale.setScalar(1.25);
-    this.scene.add(this.preview);
+    far.dispose();
+    const im = new THREE.InstancedMesh(near, kindMaterial(kind, true), 1);
+    im.setMatrixAt(0, new THREE.Matrix4());
+    im.setColorAt(0, new THREE.Color().setHex(color).convertSRGBToLinear());
+    im.position.set(r[3], r[4], r[5]); im.rotation.set(r[6], r[7], r[8]);
+    im.scale.setScalar(1.25);
+    im.raycast = () => {};
+    this.preview = im;
+    this.scene.add(im);
   }
+
+  /** Kind and colour of the preview, for checks. */
+  previewInfo() { return this.preview ? { vertices: this.preview.geometry.attributes.position.count } : null; }
 
   /** Highlight a slot and fly the camera to it. */
   focusSlot(slot: number | null, fly = true) {
@@ -440,6 +415,8 @@ export class TreeScene {
   }
 
   get currentView() { return this.view; }
+  /** Re-measure the canvas and re-frame the tree (after the panel or viewport changed). */
+  refit() { this.resize(); if (!this.focused) this.setView(this.view, false); }
   resetView() { this.focusSlot(null); this.setView("front"); }
 
   /** Map a screen point to a slot: Raycaster builds the ray, pickSlot resolves it (same at every LOD). */
@@ -463,7 +440,27 @@ export class TreeScene {
       v.set(r[3], r[4], r[5]).project(this.camera);
       if (v.z > 1 || v.z < -1) return null;
       return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height, depth: v.z };
-    }, [eye.x, eye.y, eye.z], touch ? 22 : 12);
+    }, [eye.x, eye.y, eye.z], touch ? 22 : 12, 6, 5, (row) => this.hiddenByWood(row));
+  }
+
+  /**
+   * True when the stem or a branch lies between the eye and the slot's ornament: the cylinder model of
+   * the stem, then a ray against the LOD0 woody mesh itself. The last 6 cm before the ornament are
+   * ignored, since every ornament hangs from (and touches) its own branch.
+   */
+  hiddenByWood(row: readonly number[]) {
+    const eye = this.camera.position;
+    if (hiddenByTrunk([eye.x, eye.y, eye.z], row)) return true;
+    const wood = this.wood;
+    if (!wood) return false;
+    const to = new THREE.Vector3(row[3], row[4], row[5]).sub(eye), len = to.length();
+    if (len < 0.1) return false;
+    this.woodRay.set(eye, to.divideScalar(len));
+    this.woodRay.near = 0; this.woodRay.far = len - 0.06;
+    wood.updateMatrixWorld();
+    const hits: THREE.Intersection[] = [];
+    THREE.Mesh.prototype.raycast.call(wood, this.woodRay, hits);
+    return hits.length > 0;
   }
 
   /** `level` is accepted for checks and ignored: picking never depends on the drawn LOD. */
@@ -646,6 +643,8 @@ export class TreeScene {
       frogLevels: () => scene.frogLevels(),
       get reducedMotion() { return scene.reducedMotion; },
       pickScreenAt: (x: number, y: number, touch = false) => scene.pickScreenAt(x, y, touch),
+      previewInfo: () => scene.previewInfo(),
+      hiddenByWood: (slot: number) => (scene.slots ? scene.hiddenByWood(scene.slots.slots[slot]) : null),
     });
   }
 

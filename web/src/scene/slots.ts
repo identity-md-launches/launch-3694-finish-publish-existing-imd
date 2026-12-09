@@ -102,7 +102,8 @@ export interface ScreenPick { slot: number | null; choices: number[] }
 
 /**
  * Touch-friendly picking in screen space. Each candidate slot is projected to CSS pixels; any within
- * `radiusPx` of the tap counts, except slots the stem hides from the eye. One clear nearest hit wins.
+ * `radiusPx` of the tap counts, except slots `hidden` reports (default: the stem cylinder; the scene
+ * passes a test against the woody branch mesh as well). One clear nearest hit wins.
  * When the next hit is within `ambiguityPx` of the nearest (on screen) the pick is ambiguous and the
  * nearest few are returned as choices for the visitor; nothing is selected until they choose.
  */
@@ -110,6 +111,7 @@ export function pickScreen(
   tap: { x: number; y: number }, candidates: Iterable<number>, slots: readonly (readonly number[])[],
   project: (slot: readonly number[]) => { x: number; y: number; depth: number } | null,
   eye: readonly [number, number, number], radiusPx = 22, ambiguityPx = 6, maxChoices = 5,
+  hidden: (slot: readonly number[]) => boolean = (s) => hiddenByTrunk(eye, s),
 ): ScreenPick {
   const hits: ScreenHit[] = [];
   for (const id of candidates) {
@@ -118,7 +120,7 @@ export function pickScreen(
     const d = Math.hypot(p.x - tap.x, p.y - tap.y);
     if (d <= radiusPx) hits.push({ slot: id, px: d, depth: p.depth });
   }
-  const visible = hits.filter((h) => !hiddenByTrunk(eye, slots[h.slot]))
+  const visible = hits.filter((h) => !hidden(slots[h.slot]))
     .sort((a, b) => a.px - b.px || a.depth - b.depth || a.slot - b.slot);
   if (!visible.length) return { slot: null, choices: [] };
   if (visible.length === 1 || visible[1].px - visible[0].px > ambiguityPx) return { slot: visible[0].slot, choices: [] };

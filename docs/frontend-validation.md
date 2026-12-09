@@ -1,5 +1,40 @@
 # Frontend validation (worker report)
 
+## Polish release (job 13a02875, 2026-12-09)
+
+Scope: emerald and gold panel and phone bottom sheet, gift strip, `#guide` page, referrals, ornament models, wood-aware slot picking, walker gait, og:image and activation docs. Contracts, owner, prices, slots, wishes and economics are unchanged; nothing was deployed and sales stay closed.
+
+### Commands and results
+
+- `npm run typecheck`: passed.
+- `npm run build`: passed. `dist/index.html` references `./assets/…` and `./favicon.svg`; the manifest lists 24 assets.
+- `npm test`: 8 files, 92 tests passed. New `web/tests/polish.test.tsx` (20 tests) renders the real `App` in jsdom in the `?fixture=100&ref=…` view and checks: desktop panel open by default; choosing the Pepe card updates the summary; the wish survives Find→Hang and closing/reopening the panel and is mirrored to sessionStorage; the incoming referrer shows and Remove clears it; the manual slot under Advanced reaches the summary; all seven cards select and draw a thumbnail; Buy is disabled as "Sales closed"; at phone width the sheet starts collapsed, opens from the dock and closes with Escape; the draft survives remounting. Unit checks: `?ref=` parsing, draft restore and corruption handling, My referral link format; strip loading/error (never zero)/stale states, treasury-only pool, round and pool labels (never "lifetime"); 0/100/10000 fixture labels; guide terms (25/60/10/5, 85%, eligibility, self-referral, refunds, pending terms, no lottery or guarantee claims); seven distinct ornament geometries with fixed accents (Pepe eyes and lips, gift ribbons, light-string wire and five bulbs); walker legs continuous across the lap wrap; a pick drops a slot the wood test hides.
+- Design probe (`taste.mjs`): did not run. Playwright's Chromium fails to start on this machine (`libglib-2.0.so.0: cannot open shared object file`); system packages cannot be installed here. No screenshots exist for this release.
+
+### Not performed (limitations)
+
+No rendered browser checks for this release: 320/360/390/1440 px and landscape screenshots, real WebGL rendering of the new models, touch pinch/drag, the on-screen keyboard with the sheet, keyboard focus order, console/resource errors, the hosted site's assets and CSP after publication, and contrast over the live 3D background. Publication is done by the IMD plane after this job; the hosted URL was not re-verified from here. The previous release's browser evidence below describes the old layout.
+
+### Better Interface review (six domains, without a browser)
+
+Coverage: core principles and "without a browser" checks for accessibility, layout, writing, typography, colours and UI, applied to the source. Every "with a browser" check is Not verified.
+
+| Domain | Finding | Fix |
+|---|---|---|
+| Accessibility | Close buttons were 32 px (`web/src/styles.css:160`) | `.x` is 44×44 px |
+| Accessibility | Stand-alone text buttons (Slot N, Remove, Retry) had 24 px hit areas | `web/src/styles.css:255` gives them 44 px |
+| Accessibility | A bare `visualViewport` reference threw where the API is missing (`web/src/App.tsx:215`) | uses `window.visualViewport?.` (caught by the jsdom test) |
+| Accessibility | Ornament and colour choices need names and keyboard support | real radio inputs with labels, focus ring via `:has(input:focus-visible)`; sheet heading takes focus on open, the open button on close; Escape cancels picking, then closes the sheet |
+| Layout | The long form led with manual slot/address entry | cards, colour, branch, wish, summary; slot and referrer entry under `details.advanced` (`web/src/App.tsx:536`); visitor tabs separate from "Public data and tools" (`web/src/App.tsx:311`) |
+| Layout | Physical `left/right` properties, not logical ones | kept: English-only LTR site; recorded as a limitation |
+| Writing | Directions next to their controls (pick bar, reason line above Buy); errors say how to fix them | none needed |
+| Typography | Six sizes (13/15/16/17/20/28), 16 px inputs (`web/src/styles.css:73`), tabular figures, no tracked capitals | none needed |
+| Colours | Contrast from declared pairs: lowest text pair 5.96:1, primary button 11.1:1, muted 8.4:1 | none needed; not measured over the 3D canvas |
+| UI | Strip loading/error/stale; Buy disabled with its reason; hover, active, focus, disabled states; reduced-motion guard | none needed |
+
+---
+
+
 Revision 4. It answers the third review (four findings, below). Every check in this section ran on this worker against the final source and the rebuilt export in `dist/`.
 
 ## Revision 4: review findings

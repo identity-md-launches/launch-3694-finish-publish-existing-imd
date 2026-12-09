@@ -282,3 +282,49 @@ export async function switchToChain(provider: Eip1193, rt: Runtime) {
     await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId }] });
   }
 }
+
+// ---------------------------------------------------------------- referrals
+
+/** Block the V1 contract was deployed in (deployments/handoff.json); referral logs are read from here. */
+export const DEPLOY_BLOCK = 12288185n;
+
+export type RefCheck =
+  | { status: "eligible"; owned: number; block: bigint }
+  | { status: "self" }
+  | { status: "no-ornament"; block: bigint }
+  | { status: "error"; message: string };
+
+/**
+ * The contract credits a referrer only when it is not the buyer and already owns an ornament
+ * (ownedSlots[referrer].length != 0); otherwise the 25% goes to gifts. Same test, read at the
+ * confirmed block (or latest, for the recheck right before signing).
+ */
+export async function checkReferrer(client: PublicClient, rt: Runtime, ref: Address, buyer?: Address, blockNumber?: bigint): Promise<RefCheck> {
+  if (buyer && buyer.toLowerCase() === ref.toLowerCase()) return { status: "self" };
+  try {
+    const block = blockNumber ?? (await client.getBlockNumber({ cacheTime: 0 }));
+    const owned = (await client.readContract({ address: rt.address, abi: rt.abi, functionName: "slotsOf", args: [ref], blockNumber: block } as never)) as readonly number[];
+    return owned.length > 0 ? { status: "eligible", owned: owned.length, block } : { status: "no-ornament", block };
+  } catch (e) {
+    return { status: "error", message: e instanceof Error ? e.message.split("\n")[0] : String(e) };
+  }
+}
+
+/**
+ * Referral-only earnings: the 25% credited to `referrer` by each confirmed purchase that named it.
+ * The event names the referrer only when it was credited (it is zeroed otherwise), and the amount is
+ * 25% of that kind's fixed price. Kept apart from claimable(), which also holds winnings and refunds.
+ */
+export async function readReferralEarnings(client: PublicClient, rt: Runtime, referrer: Address, prices: readonly bigint[], toBlock: bigint) {
+  let total = 0n, count = 0;
+  const STEP = 49_999n;
+  for (let from = DEPLOY_BLOCK; from <= toBlock; from += STEP + 1n) {
+    const to = from + STEP > toBlock ? toBlock : from + STEP;
+    const logs = await client.getContractEvents({ address: rt.address, abi: rt.abi, eventName: "OrnamentBought", args: { referrer }, fromBlock: from, toBlock: to } as never);
+    for (const l of logs as unknown as { args: { kind: number } }[]) {
+      const price = prices[Number(l.args.kind) - 1];
+      if (price != null) { total += (price * 25n) / 100n; count++; }
+    }
+  }
+  return { total, count, toBlock };
+}

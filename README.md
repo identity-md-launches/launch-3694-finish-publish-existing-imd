@@ -10,19 +10,34 @@ proxy or owner withdrawal.
 
 ## Website
 
-The interactive site is in `web/` (Vite, React, TypeScript, three.js, wagmi). Its committed static export is `dist/` at the repository root, which IMD hosting serves as is. It uses relative asset URLs (`base: "./"`), so it also works under a gateway subpath. Requires Node.js 24 and npm.
+The interactive site is in `web/` (Vite, React, TypeScript, three.js, wagmi). Its committed static export is `dist/` at the repository root; the host serves it as is and does not rebuild. Asset URLs are relative (`base: "./"`), so it works under a gateway subpath or an ENS name. The public guide is at `#guide` (for example `https://imd-christmas-tree-hang-an-13a0.imd.site/#guide`) and needs no wallet or RPC. Requires Node.js 24 and npm.
 
 ```sh
 cd web
-npm ci                # install exact versions from package-lock.json
-npm run dev           # local development server
-npm run build         # tsc -b, vite build to web/dist, imd-deployment.json, then copy to ../dist
-npm run preview       # serve the built web/dist locally
-npm run typecheck
-npm test              # vitest (run after the build; it checks the export)
+npm ci                     # install exact versions from package-lock.json
+npm run dev                # local development server
+npm run build              # tsc -b, vite build to web/dist, imd-deployment.json, then copy to ../dist
+npm run preview            # serve the built web/dist locally
+npm run typecheck          # tsc -b
+npm test                   # vitest (run after the build; one suite checks the export)
+node scripts/make-og.mjs   # redraw public/og.png (1200x630 link card), then build again
 ```
 
-Any static file server over `dist/` also previews the export. Append `?fixture=0`, `?fixture=100` or `?fixture=10000` for labelled synthetic ornament fixtures. Design tokens and components: [DESIGN.md](DESIGN.md). Browser and interaction results: [docs/frontend-validation.md](docs/frontend-validation.md). More web detail: [web/README.md](web/README.md).
+Any static file server over `dist/` also previews the export, e.g. `npx serve dist`. Append `?fixture=0`, `?fixture=100` or `?fixture=10000` for labelled synthetic ornament fixtures (no chain reads, writes off), and `?ref=0x…` to test an incoming referral link.
+
+What is on the page: the tree, courtyard and roaming frogs; an emerald and gold panel (a bottom sheet on phones, collapsed at first) to choose an ornament card, colour and branch, write a wish and review a summary; manual slot and referrer entry under Advanced; Find, Free wish, Refer (My referral link, Copy, Share, eligibility, referral-only earnings) and Account; a separate Public data and tools row (Rules & data, Export, Owner or Judge tools for those wallets); and a slim gift strip with the confirmed onchain gift pool (`treasury()`), ornaments of 10,000, wishes and round status. Sales stay closed.
+
+Design tokens and components: [DESIGN.md](DESIGN.md). Validation, Better Interface review and limitations: [docs/frontend-validation.md](docs/frontend-validation.md).
+
+### Latest checks (this release)
+
+| Check | Command | Result |
+|---|---|---|
+| Typecheck | `npm run typecheck` | passed |
+| Production build | `npm run build` | passed; export copied to `dist/` (about 3.2 MB) |
+| Unit and interaction tests | `npm test` | 8 files, 92 tests passed, including `tests/polish.test.tsx` (20 tests: drafts, referral links, gift strip states, 0/100/10000 fixtures, guide terms, seven models, gait at the lap wrap, wood occlusion, desktop panel and phone sheet flows in jsdom) |
+| Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | did not run: Playwright's Chromium cannot start on the build machine (missing `libglib-2.0.so.0`) |
+| Browser checks at 360/390 px, landscape, keyboard, hosted CSP | none | not performed on this machine (same reason); see the limitations list |
 
 ## Build and test
 
@@ -33,19 +48,15 @@ forge build --offline
 forge test --offline
 ```
 
-## Launch
+## Activation (nothing is activated by this release)
 
-The launch deploys `ImdChristmasTree` alone on Sepolia (chain 11155111) with one constructor
-argument, `initialOwner`, which becomes both `owner()` and the immutable `feeBeneficiary()`.
-The contract is deployed with sales closed: `buy` and `submitWish` revert until the owner
-calls `launch()`.
+The V1 contract is deployed on Sepolia (chain 11155111) at `0xfb0c33907d902e7cc49fad5ce36b2ebc95072d6f` with sales closed: `buy` and `submitWish` revert until the owner calls `launch()`. Opening entries takes all three steps, in order:
 
-## After launch
+1. The owner sets the terms: `setDeadline`, `setJudge`, `setWinnerSharesBps`, `setSettlementWindow`, `setFailureRule(0)` (RefundBuyers, which needs the owner's explicit approval), `setJudgingPolicy` and `setSlotData`.
+2. The owner calls `launch()`, which checks all of them again and freezes them for good.
+3. A reviewed site release enables the `buy` and `submitWish` actions in `web/src/release.ts` (they are off in this export, which only allows claim, refund, ownership transfer, settle and declareShortfall).
 
-Only the owner can open sales. Before `launch()` the owner sets, in any order: `setDeadline`,
-`setJudge`, `setWinnerSharesBps`, `setSettlementWindow`, `setFailureRule(0)`,
-`setJudgingPolicy` and `setSlotData`. `launch()` checks all of them again and freezes them for
-good. The full checklist is in [docs/contracts.md](docs/contracts.md).
+Until then the site shows "Sales closed", marks every unset term as pending, and the guide makes no claim about dates, judges or shares. The full owner checklist is in [docs/contracts.md](docs/contracts.md).
 
 ## Fixed values
 
