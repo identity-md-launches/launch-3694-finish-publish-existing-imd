@@ -64,3 +64,15 @@ Spacing steps 4 / 6 / 8 / 10 / 12 / 16 px; panel padding 16, sheet padding 8 top
 ## Drafts
 
 Kind, colour, wish, free wish, chosen slot and referrer live at the app root and in `sessionStorage` (`imd-tree-draft-v1`), so tabs, the sheet, the guide and reloads keep them. A link's `?ref=` overrides a stored referrer; removing it also removes it from the address bar.
+
+## Revision 4 layout notes (from web/src/styles.css and web/src/App.tsx)
+
+- Measured offsets: App.tsx writes `--top-h` (the header's bottom edge, including the top safe area) and `--dock-top` (the distance from the viewport bottom to the dock's top edge) to the root element. They are updated whenever the header, panel, dock, camera bar or viewport changes size.
+- Camera bar (`.views`):
+  - Desktop and landscape phones: `bottom: calc(var(--dock-top) + 8px)`, so a wrapping strip, Retry or the open-controls row pushes it up.
+  - Portrait phones: top right at `calc(var(--top-h) + 4px)`.
+  - Landscape with the side panel open: the bar wraps within the space left of the panel.
+- Landscape phones (`min-width: 561px and max-height: 500px`, `LANDSCAPE` in App.tsx): the panel is a 360 px side panel anchored right, below the header, inside both side safe areas, with no max-height. The dock stays visible left of it. Scene framing treats the panel as a side panel.
+- Panel edge: one 1 px ring drawn by the box-shadow, using `--line`, plus a drop shadow. No border.
+- Branch selection: the pick bar (`role="group"`) holds a status line plus "Type a slot" and "Cancel" (44 px). Only unsold slots are candidates. When all 10,000 are sold, branch selection is disabled and labelled.
+- Close-up: a focused slot is framed so the preview ornament is at least 48 CSS px (`FOCUS_MIN_PX`) in the free area. It is framed again when that area changes. Reset returns to the whole tree.

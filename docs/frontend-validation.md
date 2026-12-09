@@ -222,3 +222,21 @@ Limitations:
   - the tenderly RPC from the final origin
   - hosting, the IPFS CID and the HTTPS URL
   - Swarm judging
+
+## Revision 4 (review findings, December 2026)
+
+Commands run on this worker, after the last source change:
+- `npm run build` in web/ (tsc -b, Vite export, manifest, copy to root dist/): passed.
+- `npx vitest run`: 9 files, 96 tests passed. The new file `web/tests/revision4.test.ts` covers close-up framing size (every kind at 32 px or more above the open 390x844 sheet), the frog face's lips and eye whites as first raycast hits front-on and at ±30° at both LODs, and the referral split states.
+- `node web/tests/e2e/revision4.mjs`: Chromium 1255 headless shell, SwiftShader. Its missing system libraries (libatk, libXcomposite, libgbm and others) were fetched with `apt-get download` into /tmp and loaded through LD_LIBRARY_PATH, outside the repository. Results: 22 PASS, 1 FAIL.
+  - PASS: desktop 1440x900 with the panel closed, the camera bar ends at y=780 and the dock starts at y=788. Landscape 667x375: the camera bar keeps its own size, the panel is a 360 px side panel at the right, and the bar wraps above the dock to the left of the panel. Portrait: the camera bar starts below the header controls. At ?fixture=10000, branch selection is disabled and says "All 10,000 branches are taken". In branch mode, none of the 100 sold slots is offered. Enter on "Choose a branch" moves focus into the pick bar. "Type a slot" reopens the sheet on the slot field. An ambiguous pick focuses the first candidate. After the pick, focus is on the Branch control and slot 13 is framed above the sheet at about 94 px. Tapping a sold ornament opens the sheet with its heading focused. A Find result has a 44 px target and keeps the details visible. The fixture Export says it is unavailable. The guide's claim step promises no payment. A wallet-only read failure leaves the strip fresh and shows an account error with Retry. Share is present without navigator.share and copies with the stated message. A failed referrer lookup quotes no 60% or 85% split. An invalid referrer edit stays visible and unapplied across tab changes.
+  - FAIL, unresolved: the slow-provider check. With every mocked RPC request held 9 s, the strip did not show a snapshot within 100 s. One tree read makes several sequential requests, so 100 s may not cover even one read at that delay. A rerun at 3 s per request was cut off by this worker's time limit. The browser has not confirmed the fix for this case. The code change: refresh keeps one public read in flight, timer ticks are skipped while it runs, and only an unmount ignores its result.
+- Design probe `taste.mjs` (run with IMD_PLAYWRIGHT pointing at web/node_modules/playwright): render, layout, targets, contrast, casing, tracking, eyebrows, type sizes, type faces, glyphs, slogans, repetition, copy budget, motion and share all passed. "chrome" failed on #panel because it had both a border and a shadow. The fix removed the border and kept the 1 px ring in the shadow, then the site was rebuilt. The probe ran again after that fix, but its output was not parsed, so no pass for "chrome" is recorded. The 390 screenshot shows the tree, the camera bar, the gift strip and "Hang an ornament" on the first screen.
+- Not covered: real phones, WebKit, real safe-area insets (the portrait camera bar is placed from the measured header bottom, which includes the top inset), and an on-screen keyboard.
+
+Better Interface review of the changed areas:
+- Accessibility: focus moves to the pick bar, the slot field, the candidates, the Branch control and the details heading. Every new control is 44 px.
+- Layout: obstructions are measured, not assumed (--top-h, --dock-top).
+- Writing: states are named plainly ("Checking eligibility", "Couldn’t verify eligibility").
+- Typography and colours: unchanged tokens.
+- UI: no split is quoted before eligibility resolves.

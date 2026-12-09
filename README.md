@@ -70,3 +70,5 @@ Until then the site shows "Sales closed", marks every unset term as pending, and
 Prices by kind 1–7, in ETH: 0.001, 0.002, 0.003, 0.005, 0.008, 0.012, 0.020. Each payment
 splits 60% gifts, 25% eligible referrer (else to gifts), 10% founder and 5% operations (both
 to `feeBeneficiary`).
+
+Revision 4 regression checks: `npx vitest run` (includes tests/revision4.test.ts) and `node tests/e2e/revision4.mjs` from web/ (set `SKIP_SLOW=1` to skip the slow-provider case). Results and limitations are in docs/frontend-validation.md.

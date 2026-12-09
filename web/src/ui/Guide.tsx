@@ -49,7 +49,7 @@ export function Guide({ onBack }: { onBack: () => void }) {
           <li><strong>Entries close</strong> at the deadline the owner sets before launch.</li>
           <li><strong>Export.</strong> Anyone can download every judged wish, with its ID, at a confirmed block from the Export tool on the tree page. The file holds no purchase or referral data.</li>
           <li><strong>Judge.</strong> The judge address reviews the export against the published judging policy (its SHA-256 is stored onchain) and settles exactly ten distinct wish IDs in payout order. This is a judged selection, not a random draw.</li>
-          <li><strong>Claim.</strong> Each of the ten authors is credited a fixed share of the gift pool and claims it to their wallet.</li>
+          <li><strong>Claim.</strong> The contract applies the published payout shares to the gift pool. If you receive a credit, you can claim it to your wallet. A share can be zero, and the pool can be empty, so selection does not guarantee a payment.</li>
         </ol>
 
         <h2 id="g-money">Where each payment goes</h2>

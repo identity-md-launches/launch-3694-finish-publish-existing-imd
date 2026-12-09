@@ -16,6 +16,14 @@ type Tab = "hang" | "find" | "wish" | "refer" | "account" | "rules" | "setup" | 
 const TAB_TITLES: Record<Tab, string> = { hang: "Hang an ornament", find: "Find an ornament", wish: "Enter a free wish", refer: "Your referral link", account: "Your balances", rules: "Rules and public data", setup: "Contract roles", export: "Export wishes" };
 const PENDING_KEY = "imd-tree-pending-tx";
 const NARROW = "(max-width: 760px)";
+/** Phones held sideways: the panel is a short side panel, not a bottom sheet. Must match the CSS rule in styles.css. */
+const LANDSCAPE = "(min-width: 561px) and (max-height: 500px)";
+const sheetMode = () => matchMedia(NARROW).matches && !matchMedia(LANDSCAPE).matches;
+type FocusTarget = "branch" | "choices" | "selected" | "slot-input" | "pick";
+const FOCUS_SELECTOR: Record<FocusTarget, string> = {
+  branch: '[data-focus="branch"]', choices: '[data-testid="pick-choices"] .choices button', selected: '[data-focus="selected"]',
+  "slot-input": "#slot-input", pick: '[data-testid="pick-bar"] button',
+};
 /** ?fixture=0|100|10000 (or the older #fixture=): an isolated, labelled synthetic view. No chain reads, no wallet, no writes. */
 export const fixtureCount = (() => {
   const v = new URLSearchParams(location.search).get("fixture") ?? /fixture=(\d+)/.exec(location.hash)?.[1];
@@ -47,11 +55,11 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
   const [lastOk, setLastOk] = useState<number | null>(null);
   const [accountRead, setAccountRead] = useState<{ scope: string; tree: TreeState; data: AccountState } | null>(null);
   const accountScope = isConnected && address ? `${chainId}:${address.toLowerCase()}` : "";
-  const readScope = useRef(accountScope);
-  readScope.current = accountScope;
-  const readSequence = useRef(0);
   const acct = accountRead?.scope === accountScope && accountRead.tree === tree ? accountRead.data : null;
-  const [readError, setReadError] = useState<string | null>(null);
+  /** The public (treasury, ornaments, wishes) read and the wallet-only read fail independently. */
+  const [publicError, setPublicError] = useState<string | null>(null);
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const [accountRetry, setAccountRetry] = useState(0);
   const [sceneMsg, setSceneMsg] = useState("Loading the tree…");
   const [tab, setTab] = useState<Tab>("hang");
   const [selected, setSelected] = useState<number | null>(null);
@@ -65,6 +73,10 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
   // the draft survives tab changes, the sheet closing and reloads (sessionStorage)
   const [{ draft: initialDraft, badRef }] = useState(() => loadDraft());
   const [draft, setDraftState] = useState<Draft>(initialDraft);
+  /** The referrer field as typed. A valid address (or "") applies to the draft at once; an invalid edit stays here, unapplied. */
+  const [refEdit, setRefEdit] = useState(initialDraft.ref);
+  useEffect(() => { setRefEdit(draft.ref); }, [draft.ref]);
+  const removeRef = useCallback(() => { setDraftState((d) => ({ ...d, ref: "" })); setRefEdit(""); }, []);
   const setDraft = useCallback((patch: Partial<Draft>) => setDraftState((d) => ({ ...d, ...patch })), []);
   useEffect(() => { saveDraft(draft); }, [draft]);
   useEffect(() => { if (!FIXTURE) syncRefInUrl(draft.ref); }, [draft.ref]);
@@ -75,6 +87,14 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
   const pickingRef = useRef(false);
   pickingRef.current = picking;
   const reopenAfterPick = useRef(false);
+  const [pickMsg, setPickMsg] = useState("");
+  /** A slot to fly to once the panel or sheet has its new bounds (consumed by the framing effect). */
+  const pendingFocus = useRef<number | null>(null);
+  const [frameReq, setFrameReq] = useState(0);
+  const [focusTarget, setFocusTarget] = useState<{ el: FocusTarget; n: number } | null>(null);
+  const focusNext = useCallback((el: FocusTarget) => setFocusTarget((f) => ({ el, n: (f?.n ?? 0) + 1 })), []);
+  const openRef = useRef(open);
+  openRef.current = open;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const openBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -102,12 +122,41 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
     requestAnimationFrame(() => openBtnRef.current?.focus({ preventScroll: true }));
   }, []);
 
+  // keyboard focus follows the flow: pick bar while choosing, then back to the Branch control in the sheet
+  useEffect(() => {
+    if (!focusTarget) return;
+    const id = requestAnimationFrame(() => {
+      if (focusTarget.el === "slot-input") { const d = document.getElementById("advanced") as HTMLDetailsElement | null; if (d) d.open = true; }
+      document.querySelector<HTMLElement>(FOCUS_SELECTOR[focusTarget.el])?.focus({ preventScroll: focusTarget.el === "pick" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [focusTarget]);
+
   function finishPicking() {
-    setPicking(false);
+    setPicking(false); setPickMsg("");
     if (reopenAfterPick.current) { reopenAfterPick.current = false; setOpen(true); }
+    focusNext("branch");
   }
   const finishRef = useRef(finishPicking);
   finishRef.current = finishPicking;
+  /** A branch chosen on the tree or in the chooser: only a free one becomes the draft, then the camera frames it. */
+  function pickBranch(slot: number) {
+    if (scene.current?.isSold(slot) || bySlotRef.current.has(slot)) { setPickMsg(`Slot ${slot} is taken. Choose a gold marker.`); return; }
+    setChoices(null);
+    setDraftState((d) => ({ ...d, slot })); setSelected(slot);
+    pendingFocus.current = slot; setFrameReq((n) => n + 1);
+    finishPicking();
+  }
+  const pickBranchRef = useRef(pickBranch);
+  pickBranchRef.current = pickBranch;
+  /** A confirmed ornament tapped on the tree: show its details (opening the phone sheet) and frame it above the sheet. */
+  function showOrnament(slot: number) {
+    setChoices(null); setSelected(slot);
+    if (matchMedia(NARROW).matches) { pendingFocus.current = slot; setFrameReq((n) => n + 1); if (!openRef.current) setOpen(true); }
+    focusNext("selected");
+  }
+  const showRef = useRef(showOrnament);
+  showRef.current = showOrnament;
 
   // ---------- scene first, then chain data ----------
   useEffect(() => {
@@ -118,11 +167,8 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
     let active = true;
     const diagnostics = s.diagnostics();
     Object.defineProperty(window, "__tree", { value: diagnostics, configurable: true });
-    s.onPick = (slot) => {
-      setChoices(null); setSelected(slot);
-      if (pickingRef.current) { setDraftState((d) => ({ ...d, slot })); finishRef.current(); }
-    };
-    s.onAmbiguous = (list) => { setChoices(list); if (pickingRef.current && matchMedia(NARROW).matches) setOpen(true); };
+    s.onPick = (slot) => { if (pickingRef.current) pickBranchRef.current(slot); else showRef.current(slot); };
+    s.onAmbiguous = (list) => { setChoices(list); if (matchMedia(NARROW).matches) setOpen(true); focusNext("choices"); };
     s.onRendered = (n) => setRendered(n);
     const vis = () => s.setRunning(document.visibilityState !== "hidden");
     document.addEventListener("visibilitychange", vis);
@@ -144,9 +190,17 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
   }, []);
 
   const startPicking = () => {
-    setPicking(true); setChoices(null);
+    if (scene.current && scene.current.freeCount() === 0) return;
+    setPicking(true); setChoices(null); setPickMsg("");
     reopenAfterPick.current = matchMedia(NARROW).matches;
     if (reopenAfterPick.current) setOpen(false); // the sheet gets out of the way while choosing a branch
+    focusNext("pick");
+  };
+  /** Keyboard route out of tree picking: back to the sheet with Advanced open and the slot field focused. */
+  const typeSlot = () => {
+    setPicking(false); setPickMsg(""); setTab("hang");
+    if (reopenAfterPick.current) { reopenAfterPick.current = false; setOpen(true); }
+    focusNext("slot-input");
   };
   useEffect(() => { scene.current?.setPickEmpty(picking); }, [picking]);
 
@@ -161,29 +215,48 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
     return () => removeEventListener("keydown", onKey);
   }, [open, narrow, closePanel]);
 
-  const refresh = useCallback(async () => {
+  // One public read in flight at a time: a slow provider's read is never abandoned for a newer one.
+  // A timer tick while it runs is skipped; an explicit request (after a transaction) runs right after it.
+  const publicInFlight = useRef(false);
+  const publicQueued = useRef(false);
+  const publicGen = useRef(0);
+  const refresh = useCallback(async (again = false): Promise<void> => {
     if (FIXTURE) { setTree(fixtureTree(fixtureCount!)); setLastOk(Date.now()); return; }
-    if (readScope.current !== accountScope) return;
-    const seq = ++readSequence.current;
-    const current = () => seq === readSequence.current && readScope.current === accountScope;
+    if (publicInFlight.current) { if (again) publicQueued.current = true; return; }
+    publicInFlight.current = true;
+    const gen = publicGen.current;
     try {
       const t = await readTree(client, rt);
-      if (!current()) return;
-      setTree(t); setReadError(null); setLastOk(Date.now());
-      if (address && accountScope) {
-        const data = await readAccount(client, rt, address, t.blockNumber);
-        if (current()) setAccountRead({ scope: accountScope, tree: t, data });
+      if (gen !== publicGen.current) return;
+      setTree(t); setPublicError(null); setLastOk(Date.now());
+    } catch (e) { if (gen === publicGen.current) setPublicError(explainError(e)); }
+    finally {
+      if (gen === publicGen.current) {
+        publicInFlight.current = false;
+        if (publicQueued.current) { publicQueued.current = false; void refreshLatest.current(); }
       }
-    } catch (e) { if (current()) setReadError(explainError(e)); }
-  }, [client, rt, address, accountScope]);
+    }
+  }, [client, rt]);
 
   const refreshLatest = useRef(refresh);
   refreshLatest.current = refresh;
   useEffect(() => {
-    refresh();
-    const id = setInterval(refresh, REFRESH_MS);
-    return () => { clearInterval(id); readSequence.current++; };
+    void refresh();
+    const id = setInterval(() => void refresh(), REFRESH_MS);
+    return () => { clearInterval(id); publicGen.current++; publicInFlight.current = false; publicQueued.current = false; };
   }, [refresh]);
+  // the wallet-only read, at the confirmed public block; its failure never marks the gift strip stale
+  useEffect(() => {
+    setAccountError(null);
+    if (FIXTURE || !tree || !address || !accountScope) return;
+    let live = true;
+    const scope = accountScope, t = tree;
+    readAccount(client, rt, address, t.blockNumber)
+      .then((data) => { if (live) setAccountRead({ scope, tree: t, data }); })
+      .catch((e) => { if (live) setAccountError(explainError(e)); });
+    return () => { live = false; };
+  }, [client, rt, address, accountScope, tree, accountRetry]);
+  const retryAccount = useCallback(() => setAccountRetry((n) => n + 1), []);
   // re-render twice a minute so a read that stopped refreshing is marked stale
   const [, setTick] = useState(0);
   useEffect(() => { const id = setInterval(() => setTick((n) => n + 1), 30_000); return () => clearInterval(id); }, []);
@@ -193,20 +266,25 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
   useEffect(() => {
     const top = document.querySelector<HTMLElement>(".top"), panel = document.querySelector<HTMLElement>(".panel");
     const dock = document.querySelector<HTMLElement>(".dock"), views = document.querySelector<HTMLElement>(".views");
+    const root = document.documentElement;
     const update = () => {
-      const isNarrow = matchMedia(NARROW).matches;
+      const isNarrow = sheetMode();
       const overlays = [...document.querySelectorAll<HTMLElement>(".fixture, .pick-bar")];
       const headerBottom = Math.max(top?.getBoundingClientRect().bottom ?? 0, isNarrow && views ? views.getBoundingClientRect().bottom + 4 : 0,
         ...overlays.map((o) => o.getBoundingClientRect().bottom + 4));
       const p = open && panel ? panel.getBoundingClientRect() : null;
       const d = dock?.getBoundingClientRect();
+      // CSS positions the camera bar from these: under the header on portrait phones, 8 px above the dock elsewhere
+      root.style.setProperty("--top-h", `${Math.round(top?.getBoundingClientRect().bottom ?? 0)}px`);
+      if (d && d.height > 0) root.style.setProperty("--dock-top", `${Math.ceil(innerHeight - d.top)}px`);
       if (isNarrow) {
         // phone: the open sheet or, when collapsed, the dock is the bottom obstruction
         const r = p ?? d;
         scene.current?.setObstructions(headerBottom, r ? { left: 0, top: r.top, width: innerWidth } : null, 0);
       } else {
-        scene.current?.setObstructions(headerBottom, p ? { left: p.left, top: p.top, width: p.width } : null, d ? Math.max(0, innerHeight - d.top) : 0);
+        scene.current?.setObstructions(headerBottom, p ? { left: p.left, top: p.top, width: p.width } : null, d && d.height > 0 ? Math.max(0, innerHeight - d.top) : 0);
       }
+      if (pendingFocus.current != null && scene.current) { scene.current.focusSlot(pendingFocus.current); pendingFocus.current = null; }
     };
     const ro = new ResizeObserver(update);
     for (const el of [top, panel, dock, views]) if (el) ro.observe(el);
@@ -215,7 +293,7 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
     window.visualViewport?.addEventListener("resize", update);
     update();
     return () => { ro.disconnect(); removeEventListener("resize", update); removeEventListener("orientationchange", update); window.visualViewport?.removeEventListener("resize", update); };
-  }, [open, picking, narrow, tab]);
+  }, [open, picking, narrow, tab, frameReq]);
   useEffect(() => { if (slots && tree && fixtureCount == null) scene.current?.setOrnaments(tree.ornaments); }, [slots, tree]);
 
   // resume a transaction that was pending when the page was closed
@@ -246,7 +324,7 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
     const { hash, label, reason } = saved;
     setTx(reason ? { phase: "replaced", hash, label, reason } : { phase: "pending", hash, label });
     watchTx(client, rt, saved, (phase) => { if (active) track(saved.functionName)(phase); })
-      .then(() => { if (active) return refreshLatest.current(); })
+      .then(() => { if (active) return refreshLatest.current(true); })
       .catch((e) => {
         if (active) setTx({ phase: "error", label, message: `Receipt unavailable. Reload to resume tracking. ${explainError(e)}` });
       });
@@ -254,6 +332,8 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
   }, [client, rt, track]);
 
   const bySlot = useMemo(() => new Map((tree?.ornaments ?? []).map((o) => [o.slot, o])), [tree]);
+  const bySlotRef = useRef(bySlot);
+  bySlotRef.current = bySlot;
   const busy = txLock.current || (tx != null && ["simulating", "signing", "pending", "replaced"].includes(tx.phase));
 
   const run = async (req: TxRequest) => {
@@ -265,7 +345,7 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
         if (phase.phase === "pending") submitted = true;
         track(req.functionName)(phase);
       }, () => signingScope.current === accountScope);
-      await refreshLatest.current();
+      await refreshLatest.current(true);
     } catch (e) {
       setTx({ phase: "error", label: req.label, message: submitted
         ? `Receipt unavailable. Reload to resume tracking. ${explainError(e)}`
@@ -283,6 +363,8 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
 
   // the incoming referrer, checked against the confirmed block with the contract's own rule
   const [refCheck, setRefCheck] = useState<RefCheck | null>(null);
+  const [refRetry, setRefRetry] = useState(0);
+  const retryRef = useCallback(() => setRefRetry((n) => n + 1), []);
   const treeBlock = tree?.blockNumber;
   useEffect(() => {
     setRefCheck(null);
@@ -290,7 +372,7 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
     let live = true;
     checkReferrer(client, rt, draft.ref as Address, address, treeBlock).then((r) => { if (live) setRefCheck(r); });
     return () => { live = false; };
-  }, [client, rt, draft.ref, address, treeBlock]);
+  }, [client, rt, draft.ref, address, treeBlock, refRetry]);
 
   const slotVerified = !!tree && !!slots && tree.slotDataVersion === slots.file.version && tree.slotDataSha256 === `0x${slots.sha256}`;
   const isOwner = !!address && !!tree && address.toLowerCase() === tree.owner.toLowerCase();
@@ -298,7 +380,8 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
   const isJudge = !!address && !!tree && tree.judge !== ZERO && address.toLowerCase() === tree.judge.toLowerCase();
   const sel = selected != null ? bySlot.get(selected) : undefined;
 
-  const go = (slot: number) => { setSelected(slot); scene.current?.focusSlot(slot); if (narrow) setOpen(false); };
+  // a Find result keeps the sheet open with its details and frames the ornament in the space above it
+  const go = (slot: number) => { setChoices(null); setSelected(slot); pendingFocus.current = slot; setFrameReq((n) => n + 1); focusNext("selected"); };
   useEffect(() => { scene.current?.focusSlot(selected, false); }, [selected]);
 
   // the 3D preview: the chosen kind and colour on the chosen free branch
@@ -331,9 +414,12 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
       {switchError && <p className="toast" role="alert">{switchError}</p>}
       {FIXTURE && <p className="fixture" role="status" data-testid="fixture-banner">Fixture: {fixtureCount!.toLocaleString("en-US")} synthetic ornaments. Writes are off. Rendered: <span className="num" data-testid="rendered-count">{rendered == null ? "…" : rendered.toLocaleString("en-US")}</span></p>}
       {sceneMsg && <p className="scene-msg" role="status">{sceneMsg}</p>}
-      {picking && <div className="pick-bar" role="status" data-testid="pick-bar">
-        <span>Tap a gold marker on a branch. Drag or pinch to look around.</span>
-        <button className="btn" onClick={finishPicking}>Cancel</button>
+      {picking && <div className="pick-bar" role="group" aria-label="Choose a branch" data-testid="pick-bar">
+        <span role="status" className={pickMsg ? "warn" : undefined}>{pickMsg || "Tap a gold marker on a branch. Drag or pinch to look around."}</span>
+        <span className="pick-actions">
+          <button className="btn btn-small" onClick={typeSlot} data-testid="type-slot">Type a slot</button>
+          <button className="btn btn-small" onClick={() => finishPicking()}>Cancel</button>
+        </span>
       </div>}
 
       <section className="panel" id="panel" aria-labelledby="panel-title" hidden={!open} data-testid="panel">
@@ -344,7 +430,7 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
         <nav className="tabs" aria-label="Visitor sections">
           {visitorTabs.map(([id, label]) => <button key={id} className={tab === id ? "tab on" : "tab"} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>{label}</button>)}
         </nav>
-        {readError && !tree && <p className="note err" role="alert">Chain read failed: {readError} <button className="link" onClick={refresh}>Retry</button></p>}
+        {publicError && !tree && <p className="note err" role="alert">Chain read failed: {publicError} <button className="link" onClick={() => void refresh()}>Retry</button></p>}
 
         {choices && <section className="card" aria-label="Choose an ornament" data-testid="pick-choices">
           <div className="row-between"><h3>Which {picking ? "branch" : "ornament"}?</h3><button className="x" aria-label="Close the choices" onClick={() => setChoices(null)}>×</button></div>
@@ -353,9 +439,9 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
             const o = bySlot.get(slot);
             return <button key={slot} className="btn" onClick={() => {
               setChoices(null);
-              if (picking) { setDraft({ slot }); setSelected(slot); finishPicking(); } else go(slot);
+              if (picking) pickBranch(slot); else showOrnament(slot);
             }}>
-              {o && <span className="swatch" style={{ background: colorToHex(o.color) }} />}Slot {slot}{o ? ` · ${KINDS[o.kind - 1]?.name ?? o.kind}` : " · free"}
+              {o && <span className="swatch" style={{ background: colorToHex(o.color) }} />}Slot {slot}{o ? ` · ${KINDS[o.kind - 1]?.name ?? o.kind}` : picking ? " · free" : ""}
             </button>;
           })}</div>
         </section>}
@@ -364,11 +450,11 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
 
         {tab === "hang" && <HangPanel rt={rt} tree={tree} slots={slots} ready={ready} isConnected={isConnected} wrongChain={wrongChain} slotVerified={slotVerified}
           draft={draft} setDraft={setDraft} taken={draftTaken} startPicking={startPicking} picking={picking} focus={(n) => { setSelected(n); scene.current?.focusSlot(n); }}
-          refCheck={refCheck} badRef={badRef} busy={busy} address={address} client={client} run={run} />}
-        {tab === "find" && <FindPanel tree={tree} acct={acct} isConnected={isConnected} go={go} />}
+          refCheck={refCheck} setRefCheck={setRefCheck} retryRef={retryRef} refEdit={refEdit} setRefEdit={setRefEdit} removeRef={removeRef} badRef={badRef} busy={busy} address={address} client={client} run={run} />}
+        {tab === "find" && <FindPanel tree={tree} acct={acct} acctError={accountError} onRetry={retryAccount} isConnected={!FIXTURE && isConnected} go={go} />}
         {tab === "wish" && <WishPanel tree={tree} acct={acct} ready={ready} busy={busy} run={run} wish={draft.freeWish} setWish={(freeWish) => setDraft({ freeWish })} />}
-        {tab === "refer" && <ReferPanel rt={rt} client={client} tree={tree} acct={acct} address={isConnected ? address : undefined} draft={draft} setDraft={setDraft} refCheck={refCheck} />}
-        {tab === "account" && <AccountPanel tree={tree} acct={acct} ready={ready} isConnected={!FIXTURE && isConnected} busy={busy} run={run} />}
+        {tab === "refer" && <ReferPanel rt={rt} client={client} tree={tree} acct={acct} acctError={accountError} onRetry={retryAccount} address={isConnected ? address : undefined} draft={draft} refEdit={refEdit} removeRef={removeRef} retryRef={retryRef} refCheck={refCheck} />}
+        {tab === "account" && <AccountPanel tree={tree} acct={acct} error={accountError} onRetry={retryAccount} ready={ready} isConnected={!FIXTURE && isConnected} busy={busy} run={run} />}
         {tab === "rules" && (FIXTURE ? <section><p className="note">Fixture view: the contract is not read here. Open the site without <span className="mono">?fixture</span> to see the live terms.</p></section> : <RulesPanel rt={rt} tree={tree} slots={slots} slotVerified={slotVerified} />)}
         {tab === "setup" && tree && <SetupPanel tree={tree} ready={ready} busy={busy} run={run} isOwner={isOwner} isPending={isPending} isJudge={isJudge} />}
         {tab === "export" && <ExportPanel rt={rt} client={client} tree={tree} />}
@@ -385,7 +471,7 @@ export function App({ rt, onGuide }: { rt: Runtime; onGuide: () => void }) {
       </section>
 
       <div className="dock">
-        <GiftStrip state={{ tree, error: readError, lastOk, fixture: FIXTURE }} onRetry={refresh} chainName={rt.chain.name} />
+        <GiftStrip state={{ tree, error: publicError, lastOk, fixture: FIXTURE }} onRetry={() => void refresh(true)} chainName={rt.chain.name} />
         {!open && <div className="dock-actions">
           <button ref={openBtnRef} className="btn btn-primary" aria-controls="panel" aria-expanded={false} onClick={() => openPanel("hang")} data-testid="open-panel">
             {draft.slot != null ? `Continue: slot ${draft.slot}` : "Hang an ornament"}
@@ -409,20 +495,35 @@ export function refStatusText(ref: string, check: RefCheck | null, fixture = FIX
     case "eligible": return { text: `Eligible: owns ${check.owned} ornament${check.owned === 1 ? "" : "s"}. They receive 25%; the gift pool 60%.`, tone: "ok" };
     case "self": return { text: "That is your own address. Self-referral is invalid, so 85% would go to gifts.", tone: "warn" };
     case "no-ornament": return { text: "Not eligible yet: this address owns no ornament. Its 25% would go to the gift pool.", tone: "warn" };
-    case "error": return { text: "Couldn’t check this referrer. It is checked again before signing.", tone: "warn" };
+    case "error": return { text: "Couldn’t verify this referrer's eligibility, so no split is quoted. Retry the check or remove the referrer.", tone: "warn" };
   }
+}
+
+export type RefState = "none" | "invalid" | "fixture" | "checking" | "error" | "eligible" | "ineligible";
+/** Which referral split applies. `gift` is quoted only once eligibility has resolved. */
+export function refSplit(ref: string, check: RefCheck | null, fixture = FIXTURE): { state: RefState; gift: 60 | 85 | null } {
+  if (!ref) return { state: "none", gift: 85 };
+  if (!validAddress(ref)) return { state: "invalid", gift: null };
+  if (fixture) return { state: "fixture", gift: null };
+  if (!check) return { state: "checking", gift: null };
+  if (check.status === "error") return { state: "error", gift: null };
+  return check.status === "eligible" ? { state: "eligible", gift: 60 } : { state: "ineligible", gift: 85 };
 }
 
 function HangPanel(p: {
   rt: Runtime; tree: TreeState | null; slots: LoadedSlots | null; ready: boolean; isConnected: boolean; wrongChain: boolean; slotVerified: boolean;
   draft: Draft; setDraft: (d: Partial<Draft>) => void; taken: boolean; startPicking: () => void; picking: boolean; focus: (n: number) => void;
-  refCheck: RefCheck | null; badRef: string | null; busy: boolean; address?: Address; client: PublicClient; run: (r: TxRequest) => Promise<void>;
+  refCheck: RefCheck | null; setRefCheck: (r: RefCheck) => void; retryRef: () => void; refEdit: string; setRefEdit: (v: string) => void; removeRef: () => void;
+  badRef: string | null; busy: boolean; address?: Address; client: PublicClient; run: (r: TxRequest) => Promise<void>;
 }) {
   const { draft, setDraft } = p;
   const [slotText, setSlotText] = useState(draft.slot != null ? String(draft.slot) : "");
-  const [refText, setRefText] = useState(draft.ref);
+  const refText = p.refEdit;
+  /** An edit that is not a full address: shown, never applied, and it blocks Buy until fixed or removed. */
+  const refEditBad = refText !== draft.ref;
+  const advancedRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => { if (refEditBad && advancedRef.current) advancedRef.current.open = true; }, [refEditBad]);
   useEffect(() => { setSlotText((t) => (draft.slot != null ? String(draft.slot) : parseSlot(t) != null ? "" : t)); }, [draft.slot]);
-  useEffect(() => { setRefText(draft.ref); }, [draft.ref]);
   const typed = parseSlot(slotText);
   const slotBad = slotText.trim() !== "" && typed == null;
   const bytes = utf8Bytes(draft.wish);
@@ -430,7 +531,9 @@ function HangPanel(p: {
   const kindInfo = KINDS[draft.kind - 1];
   const refBad = draft.ref !== "" && !validAddress(draft.ref);
   const refEligible = p.refCheck?.status === "eligible";
+  const split = refSplit(draft.ref, p.refCheck);
   const refLine = refStatusText(draft.ref, p.refCheck);
+  const allTaken = p.tree != null && p.tree.ornamentCount >= 10000n;
   const [checkErr, setCheckErr] = useState("");
   const [raceMsg, setRaceMsg] = useState("");
 
@@ -442,7 +545,9 @@ function HangPanel(p: {
     [draft.slot == null, "Choose a branch on the tree."],
     [p.taken, "That branch is taken. Choose another."],
     [bytes > 280, "Shorten the wish to 280 bytes or less."],
-    [refBad, "The referrer must be a full 0x address, or remove it."],
+    [refBad || refEditBad, "Your referrer edit is not a full 0x address, so it is not applied. Fix it in Advanced or remove the referrer."],
+    [split.state === "checking", "Checking the referrer's eligibility…"],
+    [split.state === "error", "Couldn’t verify the referrer's eligibility. Retry the check or remove the referrer."],
     [!p.ready, "Waiting for the wallet…"],
   ]);
 
@@ -473,11 +578,19 @@ function HangPanel(p: {
     inFlight.current = false; setChecking(false);
     if (now.reason || now.busy || JSON.stringify(now.draft) !== JSON.stringify(req)) return;
     if (fresh[0] !== ZERO) { setRaceMsg("Someone just took this branch. Choose another."); return; }
-    if (refNow && refNow.status !== "eligible" && refEligible) { setRaceMsg("Your referrer is no longer eligible, so their 25% would go to gifts. Remove them or press Buy again."); return; }
+    if (refNow?.status === "error") { setCheckErr("Couldn’t verify the referrer's eligibility. Try again or remove the referrer."); return; }
+    if (refNow && (refNow.status === "eligible") !== refEligible) {
+      // the split changed since the summary was shown: show the fresh one and ask again
+      p.setRefCheck(refNow);
+      setRaceMsg(refNow.status === "eligible"
+        ? "Your referrer is now eligible: 25% to them, 60% to gifts. Check the summary and press Buy again."
+        : "Your referrer is no longer eligible: their 25% goes to gifts (85%). Check the summary and press Buy again.");
+      return;
+    }
     await now.run({ label: `Buy ${kindInfo.name.toLowerCase()} for slot ${slot}`, functionName: "buy", args: [slot, req.kind, hexToColor(req.color), req.wish, req.ref === "" ? ZERO : req.ref], value: price });
   };
 
-  const giftShare = refEligible ? 60 : 85;
+  const refSummary: Record<RefState, string> = { none: "None", invalid: "Not applied", fixture: "not checked in the fixture", checking: "checking eligibility", error: "couldn’t verify eligibility", eligible: "eligible, receives 25%", ineligible: "not credited" };
   return (
     <section aria-label="Hang an ornament" className="hang">
       <fieldset className="kinds">
@@ -512,12 +625,12 @@ function HangPanel(p: {
       <div className="branch">
         <span className="field-label">Branch</span>
         {draft.slot == null
-          ? <button className="btn wide" onClick={p.startPicking} disabled={!p.slots || p.picking} data-testid="choose-branch">{p.picking ? "Choosing on the tree…" : "Choose a branch on the tree"}</button>
+          ? <button className="btn wide" onClick={p.startPicking} disabled={!p.slots || p.picking || allTaken} data-testid="choose-branch" data-focus="branch">{allTaken ? "All 10,000 branches are taken" : p.picking ? "Choosing on the tree…" : "Choose a branch on the tree"}</button>
           : <div className="branch-row">
-              <button className="link" onClick={() => p.focus(draft.slot!)}>Slot {draft.slot}</button>
+              <button className="link" onClick={() => p.focus(draft.slot!)} data-focus="branch">Slot {draft.slot}</button>
               <span className={p.taken ? "hint warn" : "hint"} role="status">{p.taken ? "taken, choose another" : p.tree ? "free, preview on the tree" : "selected"}</span>
               <span className="branch-actions">
-                <button className="btn btn-small" onClick={p.startPicking} disabled={!p.slots || p.picking}>Change</button>
+                <button className="btn btn-small" onClick={p.startPicking} disabled={!p.slots || p.picking || allTaken}>Change</button>
                 <button className="btn btn-small btn-ghost" onClick={() => setDraft({ slot: null })} aria-label="Clear the chosen branch">Clear</button>
               </span>
             </div>}
@@ -527,16 +640,18 @@ function HangPanel(p: {
         <textarea rows={2} value={draft.wish} onChange={(e) => setDraft({ wish: e.target.value })} placeholder="May everyone get home safe this winter" aria-invalid={bytes > 280} enterKeyHint="done" />
       </label>
 
-      <div className={`ref-line ${refLine.tone}`} data-testid="ref-line">
+      <div className={`ref-line ${refEditBad ? "warn" : refLine.tone}`} data-testid="ref-line">
         {draft.ref && validAddress(draft.ref) ? <>Referred by <span className="mono">{short(draft.ref)}</span>. </> : null}
-        <span role="status">{p.badRef && !draft.ref ? `The link's referrer “${p.badRef.slice(0, 20)}” is not an address and was ignored. ` : ""}{refLine.text}</span>
-        {draft.ref && <> <button className="link" onClick={() => setDraft({ ref: "" })} data-testid="remove-ref">Remove</button></>}
+        <span role="status">{p.badRef && !draft.ref ? `The link's referrer “${p.badRef.slice(0, 20)}” is not an address and was ignored. ` : ""}{refLine.text}
+          {refEditBad ? ` Your edit “${refText.slice(0, 20)}${refText.length > 20 ? "…" : ""}” is not a full address and is not applied.` : ""}</span>
+        {split.state === "error" && <> <button className="link" onClick={p.retryRef}>Retry check</button></>}
+        {(draft.ref || refEditBad) && <> <button className="link" onClick={p.removeRef} data-testid="remove-ref">Remove</button></>}
       </div>
 
-      <details className="advanced">
+      <details className="advanced" id="advanced" ref={advancedRef}>
         <summary>Advanced: slot number and referrer</summary>
         <label>Slot number
-          <input inputMode="numeric" value={slotText} placeholder="0–9999" aria-invalid={slotBad} enterKeyHint="done" data-testid="slot-input" onChange={(e) => {
+          <input id="slot-input" inputMode="numeric" value={slotText} placeholder="0–9999" aria-invalid={slotBad} enterKeyHint="done" data-testid="slot-input" onChange={(e) => {
             invalidateCheck(); setSlotText(e.target.value); setRaceMsg(""); setCheckErr("");
             const n = parseSlot(e.target.value);
             setDraft({ slot: n });
@@ -545,7 +660,7 @@ function HangPanel(p: {
         </label>
         {slotBad && <p className="note err" role="alert">Enter a slot from 0 to 9999.</p>}
         <label>Referrer address <span className="hint">must already own an ornament; not you</span>
-          <input value={refText} onChange={(e) => { const v = e.target.value.trim(); setRefText(v); if (v === "" || validAddress(v)) setDraft({ ref: v }); }}
+          <input value={refText} onChange={(e) => { const v = e.target.value.trim(); p.setRefEdit(v); if (v === "" || validAddress(v)) setDraft({ ref: v }); }}
             placeholder="0x…" spellCheck={false} autoCapitalize="off" autoComplete="off" aria-invalid={refText !== "" && !validAddress(refText)} data-testid="ref-input" />
         </label>
         {refText !== "" && !validAddress(refText) && <p className="note err" role="alert">Enter a full 0x address (42 characters).</p>}
@@ -557,9 +672,11 @@ function HangPanel(p: {
           <dt>Ornament</dt><dd>{kindInfo.name} <span className="swatch" style={{ background: draft.color }} /> <span className="mono">{draft.color}</span></dd>
           <dt>Branch</dt><dd>{draft.slot == null ? "Not chosen" : `Slot ${draft.slot}`}</dd>
           <dt>Wish</dt><dd className="clip">{draft.wish.trim() ? draft.wish : "None"}</dd>
-          <dt>Referrer</dt><dd>{draft.ref && validAddress(draft.ref) ? `${short(draft.ref)}${refEligible ? " (eligible)" : " (not credited)"}` : "None"}</dd>
+          <dt>Referrer</dt><dd data-testid="summary-ref">{draft.ref && validAddress(draft.ref) ? `${short(draft.ref)} (${refSummary[split.state]})` : "None"}{refEditBad ? "; edit not applied" : ""}</dd>
           <dt>Price</dt><dd><strong className="num">{price == null ? `${kindInfo.eth} ETH` : formatEth(price)}</strong> plus gas, {p.rt.chain.name} test ETH</dd>
-          <dt>Gift pool gets</dt><dd className="num">{giftShare}%{price != null ? ` (${formatEth((price * BigInt(giftShare)) / 100n)})` : ""}</dd>
+          <dt>Gift pool gets</dt><dd className="num" data-testid="summary-gift">{split.gift == null
+            ? split.state === "error" ? "Couldn’t verify eligibility" : split.state === "fixture" ? "60% or 85%, by referrer" : "Checking eligibility"
+            : `${split.gift}%${price != null ? ` (${formatEth((price * BigInt(split.gift)) / 100n)})` : ""}`}</dd>
         </dl>
         {checkErr ? <p id="buy-note" className="note flush err" role="alert">{checkErr}</p>
           : <p id="buy-note" className="note flush" role="status">{checking ? "Checking the branch and referrer…" : releaseClosed ? RELEASE_CLOSED_BUY_NOTE : raceMsg || reason || "Your address, ornament and wish are public and permanent."}</p>}
@@ -571,8 +688,9 @@ function HangPanel(p: {
   );
 }
 
-function ReferPanel({ rt, client, tree, acct, address, draft, setDraft, refCheck }: {
-  rt: Runtime; client: PublicClient; tree: TreeState | null; acct: AccountState | null; address?: Address; draft: Draft; setDraft: (d: Partial<Draft>) => void; refCheck: RefCheck | null;
+function ReferPanel({ rt, client, tree, acct, acctError, onRetry, address, draft, refEdit, removeRef, retryRef, refCheck }: {
+  rt: Runtime; client: PublicClient; tree: TreeState | null; acct: AccountState | null; acctError: string | null; onRetry: () => void; address?: Address; draft: Draft;
+  refEdit: string; removeRef: () => void; retryRef: () => void; refCheck: RefCheck | null;
 }) {
   const [copied, setCopied] = useState("");
   const [earn, setEarn] = useState<{ total: bigint; count: number; toBlock: bigint } | null>(null);
@@ -592,9 +710,15 @@ function ReferPanel({ rt, client, tree, acct, address, draft, setDraft, refCheck
     try { await navigator.clipboard.writeText(link); setCopied("Link copied."); }
     catch { setCopied("Copy failed. Select the link and copy it."); }
   };
+  // Share uses the system share sheet where there is one; elsewhere it copies the link and says so
+  const copyForShare = async () => {
+    try { await navigator.clipboard.writeText(link); setCopied("Referral link copied. Paste it where you want to share."); }
+    catch { setCopied("Copy failed. Select the link and copy it."); }
+  };
   const share = async () => {
+    if (typeof navigator.share !== "function") { await copyForShare(); return; }
     try { await navigator.share({ title: "IMD Christmas Tree", text: "Hang an ornament with a wish on the shared tree.", url: link }); setCopied(""); }
-    catch (e) { if ((e as Error).name !== "AbortError") await copy(); }
+    catch (e) { if ((e as Error).name !== "AbortError") await copyForShare(); }
   };
   const incoming = refStatusText(draft.ref, refCheck);
   return (
@@ -605,24 +729,28 @@ function ReferPanel({ rt, client, tree, acct, address, draft, setDraft, refCheck
         </label>
         <div className="row-gap">
           <button className="btn btn-primary" onClick={copy} data-testid="copy-ref">Copy</button>
-          {typeof navigator !== "undefined" && "share" in navigator && <button className="btn" onClick={share}>Share</button>}
+          <button className="btn" onClick={share} data-testid="share-ref">Share</button>
           <span className="note flush" role="status">{copied}</span>
         </div>
         <p className={acct && acct.slots.length > 0 ? "note ok" : "note"} data-testid="ref-eligibility">
-          {!acct ? "Checking your eligibility…" : acct.slots.length > 0
+          {acctError ? <>Couldn’t read your ornaments: {acctError} <button className="link" onClick={onRetry}>Retry</button></> : !acct ? "Checking your eligibility…" : acct.slots.length > 0
             ? `Eligible: you own ${acct.slots.length} ornament${acct.slots.length === 1 ? "" : "s"}. Purchases through your link credit you 25%.`
             : "Not eligible yet: you need to own an ornament first. Until then, purchases through your link send the 25% to the gift pool."}
         </p>
         <h3>Earnings</h3>
         <dl className="facts">
           <dt>Referral earnings</dt><dd className="num" data-testid="ref-earnings">{earnErr ? <span className="warn">Couldn’t read: {earnErr}</span> : earn ? `${formatEth(earn.total, 18)} from ${earn.count} purchase${earn.count === 1 ? "" : "s"}` : "Reading…"}</dd>
-          <dt>Claimable now</dt><dd className="num">{acct ? formatEth(acct.claimable, 18) : "Reading…"}</dd>
+          <dt>Claimable now</dt><dd className="num">{acct ? formatEth(acct.claimable, 18) : acctError ? <span className="warn">Couldn’t read</span> : "Reading…"}</dd>
         </dl>
         <p className="hint">Referral earnings count only the 25% credits from purchases that named you, up to the confirmed block. Claimable now is your whole personal credit: referrals, any winnings and credited refunds, minus what you already claimed.</p>
       </>}
       <h3>Who referred you</h3>
-      <p className={`note ${incoming.tone}`}>{draft.ref && validAddress(draft.ref) ? <>Referrer <span className="mono">{short(draft.ref)}</span>. </> : null}{incoming.text}</p>
-      {draft.ref && <button className="btn btn-small" onClick={() => setDraft({ ref: "" })}>Remove referrer</button>}
+      <p className={`note ${incoming.tone}`}>{draft.ref && validAddress(draft.ref) ? <>Referrer <span className="mono">{short(draft.ref)}</span>. </> : null}{incoming.text}
+        {refEdit !== draft.ref ? " Your edit in Hang → Advanced is not a full address and is not applied." : ""}</p>
+      <div className="row-gap">
+        {refSplit(draft.ref, refCheck).state === "error" && <button className="btn btn-small" onClick={retryRef}>Retry check</button>}
+        {(draft.ref || refEdit !== draft.ref) && <button className="btn btn-small" onClick={removeRef}>Remove referrer</button>}
+      </div>
       <p className="hint">To change it, open Hang, then Advanced, and enter another address. It is checked again right before you sign.</p>
     </section>
   );
@@ -631,7 +759,7 @@ function ReferPanel({ rt, client, tree, acct, address, draft, setDraft, refCheck
 function SelectedCard({ o, rt, onClose }: { o: Ornament; rt: Runtime; onClose: () => void }) {
   return (
     <section className="card" aria-label={`Ornament in slot ${o.slot}`}>
-      <div className="row-between"><h2>Slot {o.slot}</h2><button className="x" aria-label="Close ornament details" onClick={onClose}>×</button></div>
+      <div className="row-between"><h2 tabIndex={-1} data-focus="selected">Slot {o.slot}</h2><button className="x" aria-label="Close ornament details" onClick={onClose}>×</button></div>
       <dl className="facts">
         <dt>Type</dt><dd>{KINDS[o.kind - 1]?.name ?? o.kind}</dd>
         <dt>Color</dt><dd><span className="swatch" style={{ background: colorToHex(o.color) }} /> {colorToHex(o.color)}</dd>
@@ -666,7 +794,7 @@ function TxStatus({ tx, rt, onClose, busy }: { tx: TxPhase; rt: Runtime; onClose
   );
 }
 
-function FindPanel({ tree, acct, isConnected, go }: { tree: TreeState | null; acct: AccountState | null; isConnected: boolean; go: (n: number) => void }) {
+function FindPanel({ tree, acct, acctError, onRetry, isConnected, go }: { tree: TreeState | null; acct: AccountState | null; acctError: string | null; onRetry: () => void; isConnected: boolean; go: (n: number) => void }) {
   const [q, setQ] = useState("");
   const results = useMemo(() => {
     if (!tree || q.trim() === "") return [];
@@ -682,6 +810,7 @@ function FindPanel({ tree, acct, isConnected, go }: { tree: TreeState | null; ac
       <ul className="list">{results.map((o) => <li key={o.slot}><button className="link" onClick={() => go(o.slot)}>Slot {o.slot}</button> {KINDS[o.kind - 1]?.name} · {short(o.owner)}</li>)}</ul>
       <h3>Find my ornaments</h3>
       {!isConnected ? <p className="note">Connect a wallet to list your ornaments.</p>
+        : acctError ? <p className="note err" role="alert">Couldn’t read your ornaments: {acctError} <button className="link" onClick={onRetry}>Retry</button></p>
         : !acct ? <p className="note">Reading…</p>
         : acct.slots.length === 0 ? <p className="note">This wallet has no confirmed ornaments.</p>
         : <ul className="list">{acct.slots.map((s) => <li key={s}><button className="link" onClick={() => go(s)}>Slot {s}</button></li>)}</ul>}
@@ -709,8 +838,9 @@ function WishPanel({ tree, acct, ready, busy, run, wish, setWish }: { tree: Tree
   );
 }
 
-function AccountPanel({ tree, acct, ready, isConnected, busy, run }: { tree: TreeState | null; acct: AccountState | null; ready: boolean; isConnected: boolean; busy: boolean; run: (r: TxRequest) => Promise<void> }) {
+function AccountPanel({ tree, acct, error, onRetry, ready, isConnected, busy, run }: { tree: TreeState | null; acct: AccountState | null; error: string | null; onRetry: () => void; ready: boolean; isConnected: boolean; busy: boolean; run: (r: TxRequest) => Promise<void> }) {
   if (!isConnected) return <section><h2 className="sr-only">Your balances</h2><p className="note">Connect a wallet to see claimable credit and refunds.</p></section>;
+  if (error && !acct) return <section><h2 className="sr-only">Your balances</h2><p className="note err" role="alert" data-testid="account-error">Couldn’t read your wallet's balances: {error}</p><button className="btn wide" onClick={onRetry}>Retry</button></section>;
   if (!acct || !tree) return <section><h2 className="sr-only">Your balances</h2><p className="note">Reading…</p></section>;
   const { refundable: refundableNow, contingent } = refundAmounts(tree, acct.contribution);
   const refundReason = reasonFor([
@@ -781,7 +911,7 @@ function RulesPanel({ rt, tree, slots, slotVerified }: { rt: Runtime; tree: Tree
         <li>Slots 0 to 9999. Prices: bauble 0.001, snowflake 0.002, bell 0.003, gift 0.005, Pepe 0.008, light string 0.012, star 0.020 ETH. Gas is extra.</li>
         <li>Each payment: 60% gifts, 25% to an eligible referrer (one who already owns an ornament and is not the buyer), 10% founder, 5% operations. With no eligible referrer, 85% goes to gifts.</li>
         <li>One judged wish per address. A free wish and a wish sent with a purchase are equally eligible; purchases and referrals play no part in judging.</li>
-        <li>After the deadline the judge settles ten distinct wish IDs; winners are credited by the frozen shares and claim it.</li>
+        <li>After the deadline the judge settles ten distinct wish IDs; the contract applies the frozen shares to the gift pool, and any credit can be claimed. A share can be zero.</li>
         <li>With RefundBuyers approved and V1 launched, gift refunds open at the deadline if fewer than ten wishes were recorded, upon a judge's shortfall declaration, or at the settlement end if the round remains unsettled. Settlement closes refunds permanently.</li>
         <li>RefundBuyers is V1’s sole supported rule. V1 validates and freezes terms in the same call that opens entries. A separate freeze or another rule requires a reviewed replacement.</li>
         <li>The owner cannot withdraw participants' funds. There are no guaranteed returns.</li>
@@ -823,6 +953,8 @@ function SetupPanel({ tree, ready, busy, run, isOwner, isPending, isJudge }: { t
 function ExportPanel({ rt, client, tree }: { rt: Runtime; client: PublicClient; tree: TreeState | null }) {
   const [state, setState] = useState<string>("");
   const [digest, setDigest] = useState("");
+  if (FIXTURE) return <section aria-labelledby="export-h"><h2 className="sr-only" id="export-h">Export wishes for judging</h2>
+    <p className="note" data-testid="export-fixture">Wish export is unavailable in the synthetic fixture. Open the site without <span className="mono">?fixture</span> to export the confirmed onchain wishes.</p></section>;
   const make = async () => {
     if (!tree) return;
     setState("Reading every wish at the confirmed block…");

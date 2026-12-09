@@ -99,17 +99,24 @@ export function buildKind(kind: number, q: number): THREE.BufferGeometry {
       parts.push(fixed(at(new THREE.SphereGeometry(S * 0.14, 8, 6), 0, w / 2 + S * 0.08, 0), GOLD));
       return merge(parts);
     }
-    case 5: { // Pepe: a frog face. Broad squashed head, bulging eyes under heavy lids, wide lips
-      const parts: Part[] = [own(at(new THREE.SphereGeometry(S, q + 4, Math.max(6, q - 2)), 0, 0, 0, 0, 0, 0, 1.25, 0.88, 0.95))];
+    case 5: { // Frog face: broad squashed head, two big round eyes with light lids, a wide smile on the face
+      const HX = 1.25, HY = 0.88, HZ = 0.95; // head ellipsoid radii, in S
+      const faceZ = (x: number, y: number) => HZ * Math.sqrt(Math.max(0, 1 - (x / HX) ** 2 - (y / HY) ** 2)); // front surface depth
+      const parts: Part[] = [own(at(new THREE.SphereGeometry(S, q + 4, Math.max(6, q - 2)), 0, 0, 0, 0, 0, 0, HX, HY, HZ))];
       for (const side of [-1, 1]) {
-        const ex = side * S * 0.48, ey = S * 0.42, ez = S * 0.5;
-        parts.push(fixed(at(new THREE.SphereGeometry(S * 0.4, q, Math.max(6, q - 4)), ex, ey, ez, 0, 0, 0, 1, 0.92, 0.75), WHITE));
-        parts.push(fixed(at(new THREE.SphereGeometry(S * 0.15, Math.max(6, q - 6), 6), ex + side * S * 0.06, ey - S * 0.03, ez + S * 0.27), INK));
-        // the droopy lid: the top half of a slightly larger sphere in skin colour, tilted down over the eye
-        parts.push(own(at(new THREE.SphereGeometry(S * 0.44, q, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), ex, ey + S * 0.02, ez - S * 0.02, 0.55, 0, side * 0.12, 1, 0.92, 0.8)));
+        // eyes sit forward of the brow so their whites and pupils face outward, with a lid over the top third only
+        const ex = side * S * 0.48, ey = S * 0.42, ez = S * 0.7;
+        parts.push(fixed(at(new THREE.SphereGeometry(S * 0.4, q, Math.max(6, q - 4)), ex, ey, ez, 0, 0, 0, 1, 0.95, 0.8), WHITE));
+        parts.push(fixed(at(new THREE.SphereGeometry(S * 0.17, Math.max(6, q - 6), 6), ex + side * S * 0.04, ey - S * 0.04, ez + S * 0.27), INK));
+        parts.push(own(at(new THREE.SphereGeometry(S * 0.44, q, 6, 0, Math.PI * 2, 0, Math.PI * 0.42), ex, ey + S * 0.04, ez - S * 0.04, -0.3, 0, side * 0.1, 1, 0.9, 0.85)));
+        if (!lo) parts.push(fixed(at(new THREE.SphereGeometry(S * 0.05, 5, 4), side * S * 0.13, S * 0.02, S * faceZ(0.13, 0.02)), INK)); // nostril
       }
-      // lips: a flattened half torus across the lower face
-      parts.push(fixed(at(new THREE.TorusGeometry(S * 0.62, S * 0.11, 6, q + 4, Math.PI), 0, -S * 0.12, S * 0.62, Math.PI, 0, 0, 1, 0.45, 1), LIP));
+      // lips: a tube that follows the face surface just in front of it, from cheek to cheek
+      const smile = new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => {
+        const u = i / 8 * 2 - 1, x = u * 0.66, y = -0.16 - 0.24 * (1 - u * u);
+        return new THREE.Vector3(x * S, y * S, (faceZ(x, y) + 0.06) * S);
+      }));
+      parts.push(fixed(new THREE.TubeGeometry(smile, lo ? 8 : 20, S * 0.085, lo ? 4 : 6, false), LIP));
       if (!lo) parts.push(...hook(S * 0.86, q));
       return merge(parts);
     }

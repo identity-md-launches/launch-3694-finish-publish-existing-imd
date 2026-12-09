@@ -20,6 +20,20 @@ export type ViewName = "front" | "side" | "rear" | "close";
 /** Tree base at y = 0; the star tip is at about 11.5 m. */
 const TREE_TOP = 11.55, TREE_R = 3.1, TARGET_Y = TREE_TOP / 2;
 
+/** Diameter of the largest preview ornament (1.25x scale) in metres, and the size it must reach on screen. */
+export const PREVIEW_DIAMETER = 0.07, FOCUS_MIN_PX = 48;
+/**
+ * Camera distance for a focused slot: about 0.5 m above and below it inside the unobstructed height,
+ * but never so far that the ornament draws smaller than FOCUS_MIN_PX CSS px (so a phone with the
+ * sheet open still shows the chosen kind and colour), and never closer than the orbit limit.
+ */
+export function focusDistance(canvasHeight: number, visFrac: number, fovDeg: number) {
+  const t = Math.tan(THREE.MathUtils.degToRad(fovDeg / 2));
+  const fit = 0.5 / (t * visFrac);
+  const bySize = (PREVIEW_DIAMETER * canvasHeight) / (2 * t * FOCUS_MIN_PX);
+  return Math.min(4.5, Math.max(0.85, Math.min(fit, bySize)));
+}
+
 export interface SceneOrnament { slot: number; kind: number; color: number }
 export interface SceneStats { drawCalls: number; triangles: number; lod: number }
 
@@ -47,6 +61,9 @@ export class TreeScene {
   private kindMeshes = new Map<number, [THREE.InstancedMesh, THREE.InstancedMesh]>();
   private slotsByKind = new Map<number, number[]>();
   private soldSlots: number[] = [];
+  /** Unsold slot IDs: the only branch-mode candidates. Rebuilt with the slots and the confirmed ornaments. */
+  private freeSlots: number[] = [];
+  private focusedSlot: number | null = null;
   /** Unobstructed part of the canvas in CSS px (between the header and the panel). */
   private visible: { x0: number; y0: number; x1: number; y1: number } | null = null;
   private focused = false;
@@ -230,6 +247,7 @@ export class TreeScene {
     for (let i = 0; i < slots.count; i++) { const r = slots.slots[i]; m.makeTranslation(r[3], r[4], r[5]); this.markers.setMatrixAt(i, m); }
     this.markers.visible = false;
     this.scene.add(this.markers);
+    this.rebuildFreeSlots();
     this.invalidate();
   }
 
@@ -243,6 +261,7 @@ export class TreeScene {
     this.ornamentVisuals = list;
     this.clearOrnamentLevels();
     this.soldSlots = list.map((o) => o.slot);
+    this.rebuildFreeSlots();
     const nearGroup = new THREE.Group(), farGroup = new THREE.Group();
     const byKind = new Map<number, SceneOrnament[]>();
     for (const o of list) { if (!byKind.has(o.kind)) byKind.set(o.kind, []); byKind.get(o.kind)!.push(o); }
@@ -281,6 +300,18 @@ export class TreeScene {
     }
   }
 
+  private rebuildFreeSlots() {
+    if (!this.slots) { this.freeSlots = []; return; }
+    const sold = new Set(this.soldSlots);
+    this.freeSlots = [];
+    for (let i = 0; i < this.slots.count; i++) if (!sold.has(i)) this.freeSlots.push(i);
+  }
+
+  /** True when the slot holds a confirmed (or fixture) ornament. */
+  isSold(slot: number) { return this.soldSlots.includes(slot); }
+  /** Number of branches still free (branch mode offers only these). */
+  freeCount() { return this.freeSlots.length; }
+
   /** Remove every previous ornament LOD group (near and far) and free its GPU resources. */
   private clearOrnamentLevels() {
     const materials = new Set<THREE.Material>();
@@ -318,7 +349,9 @@ export class TreeScene {
     if (panel && panel.width > 0) { if (panel.width >= w * 0.6) y1 = Math.min(y1, Math.max(headerBottom + 80, panel.top)); else x1 = Math.max(80, panel.left); }
     this.visible = { x0: 0, y0: Math.max(0, headerBottom), x1, y1 };
     this.applyViewOffset();
-    if (!this.focused) this.setView(this.view, false);
+    // a focused slot is re-framed for the new free area (sheet opened, keyboard, rotation)
+    if (this.focused && this.focusedSlot != null) this.focusSlot(this.focusedSlot, true, false);
+    else if (!this.focused) this.setView(this.view, false);
   }
 
   private applyViewOffset() {
@@ -366,9 +399,9 @@ export class TreeScene {
   previewInfo() { return this.preview ? { vertices: this.preview.geometry.attributes.position.count } : null; }
 
   /** Highlight a slot and fly the camera to it. */
-  focusSlot(slot: number | null, fly = true) {
+  focusSlot(slot: number | null, fly = true, animate = true) {
     this.invalidate();
-    if (slot == null || !this.slots) { this.highlight.visible = false; this.focused = false; return; }
+    if (slot == null || !this.slots) { this.highlight.visible = false; this.focused = false; this.focusedSlot = null; return; }
     const r = this.slots.slots[slot];
     const pos = new THREE.Vector3(r[3], r[4], r[5]);
     this.highlight.position.copy(pos);
@@ -379,11 +412,11 @@ export class TreeScene {
     // Frame about 0.5 model units above and below the slot inside the unobstructed height.
     const h = this.canvas.clientHeight || innerHeight, v = this.visible;
     const visFrac = v ? Math.max(0.15, (v.y1 - v.y0) / h) : 1;
-    const dist = Math.min(4.5, Math.max(1.0, 0.5 / (Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * visFrac)));
+    const dist = focusDistance(h, visFrac, this.camera.fov);
     this.controls.autoRotate = false;
-    this.focused = true;
+    this.focused = true; this.focusedSlot = slot;
     this.applyViewOffset();
-    this.flyTo(pos.clone().addScaledVector(out, dist).add(new THREE.Vector3(0, dist * 0.18, 0)), pos, true);
+    this.flyTo(pos.clone().addScaledVector(out, dist).add(new THREE.Vector3(0, dist * 0.18, 0)), pos, animate);
   }
 
   /** Distance that fits the whole tree and star inside the unobstructed part of the canvas. */
@@ -399,7 +432,7 @@ export class TreeScene {
   setView(name: ViewName, animate = true) {
     this.invalidate();
     this.view = name;
-    this.focused = false; this.highlight.visible = this.highlight.visible && name === "close";
+    this.focused = false; this.focusedSlot = null; this.highlight.visible = this.highlight.visible && name === "close";
     const az = name === "side" ? Math.PI / 2 : name === "rear" ? Math.PI : name === "close" ? 0.5 : 0;
     const target = name === "close" ? new THREE.Vector3(0, 4.6, 0) : new THREE.Vector3(0, TARGET_Y, 0);
     const d = name === "close" ? 6.2 : this.fitDistance();
@@ -435,7 +468,7 @@ export class TreeScene {
     if (!this.slots) return { slot: null, choices: [] as number[] };
     this.camera.updateMatrixWorld();
     const rect = this.canvas.getBoundingClientRect(), v = new THREE.Vector3(), eye = this.camera.position;
-    const candidates: Iterable<number> = this.pickEmpty ? Array.from({ length: this.slots.count }, (_, i) => i) : this.soldSlots;
+    const candidates: Iterable<number> = this.pickEmpty ? this.freeSlots : this.soldSlots;
     return pickScreen({ x: clientX, y: clientY }, candidates, this.slots.slots, (r) => {
       v.set(r[3], r[4], r[5]).project(this.camera);
       if (v.z > 1 || v.z < -1) return null;
@@ -467,7 +500,7 @@ export class TreeScene {
   pickRay(ray: THREE.Ray, _level?: number): { slot: number; sold: boolean } | null {
     if (!this.slots) return null;
     const sold = new Set(this.soldSlots);
-    const candidates: number[] = this.pickEmpty ? Array.from({ length: this.slots.count }, (_, i) => i) : this.soldSlots;
+    const candidates: number[] = this.pickEmpty ? this.freeSlots : this.soldSlots;
     const slot = pickSlot([ray.origin.x, ray.origin.y, ray.origin.z], [ray.direction.x, ray.direction.y, ray.direction.z], this.slots.slots, candidates);
     return slot == null ? null : { slot, sold: sold.has(slot) };
   }
